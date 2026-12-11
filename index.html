@@ -1,0 +1,1279 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>notPaper Totem</title>
+<meta name="claude:search" content="Totem interativo de apresentação da plataforma notPaper de ECM e workflow para prefeituras. Toque nas áreas do átomo para abrir processos, telas reais do sistema, vídeos do GED e argumentos curtos de vantagem. Visual escuro de quiosque, com vitrine automática, galerias e vídeos.">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<script src="vendor/leaflet.js"></script>
+<style>
+  :root{
+    --dark:#0A0A0A;
+    --marca:#0043FF; /* azul oficial: fundos, nucleo e logo */
+    --azul:#3A6FFF; /* azul da marca clareado: texto e linhas pequenas no fundo escuro */
+    --light:#FFFFFF; --muted:#A3A3A3;
+    /* logo no fundo escuro: clipe azul e branco, "not" azul e "paper" branco */
+    --cA:var(--marca); --cB:#fff; --nt:var(--marca); --pp:#fff; --tg:#fff;
+    --t:.6s;
+  }
+  /* fontes da marca (pasta LOGOTIPO/Tipografia), locais: block nao pisca a reserva antes */
+  @font-face{font-family:"Ibrand";font-style:normal;font-weight:400;font-display:block;src:url(fonts/ibrand.otf) format("opentype");}
+  @font-face{font-family:"JUST Sans";font-style:normal;font-weight:100 900;font-display:block;src:url(fonts/just-sans.ttf) format("truetype");}
+  *{margin:0;padding:0;box-sizing:border-box;}
+  html,body{height:100%;width:100%;overflow:hidden;background:var(--dark);}
+  body{
+    font-family:"JUST Sans","Segoe UI","Noto Sans",Roboto,Arial,sans-serif;
+    font-synthesis:none; /* Ibrand so tem Regular: sem negrito falso */
+    color:var(--light);
+    /* totem: sem selecao, sem menu de toque longo, sem zoom no toque duplo, sem "puxar para atualizar" */
+    -webkit-user-select:none; user-select:none; -webkit-touch-callout:none;
+    touch-action:manipulation; overscroll-behavior:none; -webkit-tap-highlight-color:transparent;
+  }
+  img{display:block;-webkit-user-drag:none;}
+  h1, h2, .big, .valor b, .atomo b, .pain, .cta, .chip{font-family:"Ibrand","JUST Sans","Segoe UI",Arial,sans-serif;}
+  button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:left;}
+
+  /* vidro "liquido" sem backdrop-filter: brilho e borda de luz desenhados, custo zero de GPU com tudo animando */
+  .vidro{
+    position:relative;border:.2vmin solid rgba(255,255,255,.10);
+    background:linear-gradient(155deg, rgba(255,255,255,.09), rgba(255,255,255,.02) 50%, rgba(0,0,0,.08)), #1A1E1F;
+    box-shadow:inset 0 .25vmin 0 rgba(255,255,255,.14), inset 0 -1vmin 2vmin rgba(0,0,0,.25), 0 1.2vmin 3vmin rgba(0,0,0,.35);
+  }
+  .vidro::before{
+    content:"";position:absolute;top:0;right:0;bottom:0;left:0;border-radius:inherit;pointer-events:none;
+    background:radial-gradient(90% 55% at 30% 0%, rgba(255,255,255,.16), transparent 70%);
+  }
+
+  /* telas */
+  .screen{position:fixed;top:0;right:0;bottom:0;left:0;opacity:0;visibility:hidden;transition:opacity var(--t) ease-in-out, visibility var(--t);}
+  .screen.on{opacity:1;visibility:visible;}
+  .screen:not(.on){pointer-events:none;}
+  .screen:not(.on) *{animation-play-state:paused;} /* nada anima escondido: o tablet passa o dia ligado */
+
+  /* entrada escalonada dos blocos (mesmo efeito do totem original) */
+  @keyframes sobe{from{opacity:0;transform:translateY(2.2vmin)}to{opacity:1;transform:none}}
+  .slide.on > *, .in > *{animation:sobe .8s cubic-bezier(.2,.7,.3,1) both;}
+  /* modo suave (movimento reduzido no aparelho): so luz e opacidade; nada desliza, balanca ou aproxima */
+  @keyframes surge{from{opacity:0}}
+  html.suave .slide.on > *, html.suave .in > *{animation-name:surge;}
+  html.suave .braco, html.suave .fio, html.suave .fio path, html.suave .no, html.suave .toque{animation:none;}
+  .slide.on > :nth-child(2), .in > :nth-child(2){animation-delay:.12s}
+  .slide.on > :nth-child(3), .in > :nth-child(3){animation-delay:.24s}
+  .slide.on > :nth-child(4), .in > :nth-child(4){animation-delay:.36s}
+  .slide.on > :nth-child(5), .in > :nth-child(5){animation-delay:.48s}
+
+  /* barra do topo: marca + voltar */
+  .top{position:fixed;left:5vmin;right:5vmin;top:4.2vmin;display:flex;align-items:center;justify-content:space-between;z-index:5;pointer-events:none;}
+  .mark{display:flex;align-items:center;transition:opacity var(--t) ease;}
+  .mark .logo{display:block;height:4.6vmin;width:auto;aspect-ratio:2236 / 474;}
+  body.onlight .mark{--cA:var(--dark);--nt:var(--dark);}
+  body.nomark .mark{opacity:0;}
+  .voltar{pointer-events:auto;display:inline-flex;align-items:center;font-size:2.4vmin;font-weight:600;letter-spacing:.04em;padding:1.8vmin 3.2vmin 1.8vmin 2.6vmin;border-radius:5vmin;}
+  .voltar .ico{width:2.8vmin;height:2.8vmin;margin-right:1.2vmin;}
+  /* icones desenhados no mesmo traco dos atomos */
+  .ico{flex:none;fill:none;stroke:var(--azul);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
+  body[data-screen=attract] .voltar, body[data-screen=home] .voltar{visibility:hidden;}
+
+  /* tipografia comum */
+  .eyebrow{font-size:2.3vmin;font-weight:700;letter-spacing:.26em;color:var(--azul);text-transform:uppercase;}
+  .name{font-size:15vmin;font-weight:700;line-height:.98;letter-spacing:-.02em;margin-top:2.5vmin;}
+  .claim{font-size:5.4vmin;font-weight:600;line-height:1.22;margin-top:3.5vmin;max-width:85%;}
+
+  /* ===== vitrine (slideshow enquanto ninguem toca) ===== */
+  #attract .slide{
+    position:absolute;top:0;right:0;bottom:0;left:0;display:flex;flex-direction:column;justify-content:center;
+    padding:9vmin 10vmin 18vmin;opacity:0;visibility:hidden;transition:opacity .9s ease, visibility .9s;
+  }
+  #attract .slide.on{opacity:1;visibility:visible;}
+  .cover .logo-capa{display:block;width:52vmin;height:auto;aspect-ratio:2236 / 560;margin-bottom:4vmin;}
+  .cover h1{font-size:12vmin;font-weight:700;line-height:.98;letter-spacing:-.025em;margin-top:3vmin;}
+  .cover h2{font-size:6.4vmin;font-weight:400;color:var(--azul);margin-top:2.5vmin;line-height:1.15;}
+  .cover p{font-size:3.4vmin;color:var(--muted);margin-top:4vmin;}
+  .state h2{font-size:9.5vmin;font-weight:700;line-height:1.12;letter-spacing:-.02em;}
+  .state h2 em{font-style:normal;color:var(--azul);}
+  .state p{font-size:3.4vmin;color:var(--muted);margin-top:4vmin;max-width:82%;line-height:1.45;}
+  .lista h2{font-size:6.4vmin;}
+  .lista h2 + h2{margin-top:4vmin;}
+  .claim + .eyebrow{margin-top:7vmin;}
+  .valor{font-size:3.6vmin;line-height:1.3;color:var(--muted);margin-top:4vmin;}
+  #attract .numeros{display:grid;grid-template-columns:1fr 1fr;align-content:center;column-gap:6vmin;} /* 4 valores em 2x2 */
+  .numeros .eyebrow{grid-column:1 / -1;}
+  .numeros.seis .valor{margin-top:3vmin;}
+  .numeros.seis .valor b{font-size:5.6vmin;}
+  .valor b{display:block;margin-bottom:1vmin;font-size:8vmin;line-height:1.1;letter-spacing:-.02em;color:var(--light);}
+  #attract .destaque{background:var(--marca);color:#fff;}
+  .destaque h2 em{color:var(--dark);}
+  .destaque p{color:#E3ECFF;}
+
+  /* abertura: credencial */
+  .cred h2{font-size:7.4vmin;font-weight:700;line-height:1.08;letter-spacing:-.02em;margin-top:2vmin;}
+  .cred h2 em{font-style:normal;color:var(--azul);}
+  .selos{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3.2vmin 2.4vmin;margin-top:5vmin;}
+  .selo{margin:0;text-align:center;animation:selo .7s cubic-bezier(.3,1.5,.5,1) both;}
+  .slide:not(.on) .selo{animation:none;}
+  .selo:nth-child(2){animation-delay:.55s}.selo:nth-child(3){animation-delay:.7s}.selo:nth-child(4){animation-delay:.85s}
+  .selo:nth-child(5){animation-delay:1s}.selo:nth-child(6){animation-delay:1.15s}.selo:nth-child(7){animation-delay:1.3s}.selo:nth-child(8){animation-delay:1.45s}
+  .selo:first-child{animation-delay:.4s}
+  @keyframes selo{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:none}}
+  html.suave .selo{animation-name:surge;}
+  .brasao{position:relative;display:flex;align-items:center;justify-content:center;width:15vmin;height:15vmin;margin:0 auto;border-radius:50%;
+    background:radial-gradient(circle at 35% 28%, #2A2E31, #14171A 70%);box-shadow:0 0 0 .3vmin rgba(58,111,255,.45), 0 1vmin 3vmin rgba(0,0,0,.4);}
+  /* com o brasao: disco branco (os arquivos vem com fundo branco); sem ele (.sem): disco escuro com a sigla */
+  .brasao:not(.sem){background:#fff;box-shadow:0 0 0 .3vmin rgba(58,111,255,.6), 0 1vmin 3vmin rgba(0,0,0,.4);}
+  .brasao img{width:72%;height:72%;object-fit:contain;}
+  .brasao b{display:none;font-family:"Ibrand",Arial,sans-serif;font-size:3.6vmin;color:var(--azul);letter-spacing:-.02em;}
+  .brasao.sem b, .mais .brasao b{display:block;}
+  .mais .brasao{background:var(--marca);box-shadow:none;}
+  .mais .brasao b{color:#fff;font-size:7vmin;}
+  .selo figcaption{margin-top:1.4vmin;font-size:2vmin;font-weight:600;line-height:1.25;color:var(--light);}
+  .cred-num{display:flex;flex-wrap:wrap;align-items:center;margin-top:5vmin;font-size:2.8vmin;color:var(--muted);}
+  .cred-num b{margin-right:1vmin;font-family:"Ibrand",Arial,sans-serif;font-size:4.4vmin;color:var(--light);}
+  .cred-num i{width:.8vmin;height:.8vmin;margin:0 2.4vmin;border-radius:50%;background:var(--azul);}
+  @media (orientation: landscape){ .selos{grid-template-columns:repeat(8,minmax(0,1fr));} .brasao{width:13vmin;height:13vmin;} .cred h2{font-size:8vmin;} }
+  .toque{
+    position:absolute;left:50%;bottom:7vmin;z-index:6;margin-left:-22vmin;width:44vmin;
+    padding:2.2vmin 0;border-radius:6vmin;text-align:center;white-space:nowrap;
+    background:var(--marca);color:#fff;font-size:2.8vmin;font-weight:700;letter-spacing:.04em;
+    animation:pulsa 2.4s ease-in-out infinite;
+  }
+  body.onlight .toque{background:var(--dark);color:var(--azul);}
+  @keyframes pulsa{50%{transform:scale(1.06)}}
+
+  .bar-wrap{position:absolute;left:0;right:0;bottom:0;height:.75vmin;background:rgba(255,255,255,.10);z-index:6;}
+  body.onlight .bar-wrap{background:rgba(0,0,0,.10);}
+  .bar-fill{height:100%;background:var(--azul);transform-origin:left;transform:scaleX(0);}
+  body.onlight .bar-fill{background:var(--dark);}
+  .dots{position:absolute;right:5vmin;bottom:3.4vmin;display:flex;z-index:6;}
+  .dots i + i{margin-left:1.1vmin;}
+  .dots i{width:1.1vmin;height:1.1vmin;border-radius:50%;background:rgba(255,255,255,.22);transition:background .3s, transform .3s;}
+  .dots i.on{background:var(--azul);transform:scale(1.35);}
+  body.onlight .dots i{background:rgba(0,0,0,.18);}
+  body.onlight .dots i.on{background:var(--dark);}
+
+  /* ===== inicio: o ecossistema ===== */
+  /* overflow + margens auto (no bloco de retrato): em tela mais quadrada que 16:10 rola em vez de cortar o topo */
+  .home{position:absolute;top:0;right:0;bottom:0;left:0;overflow-y:auto;padding:13vmin 6vmin 6vmin;display:flex;flex-direction:column;transform-origin:0 0;}
+  .intro h1{font-size:5.4vmin;font-weight:700;line-height:1.1;letter-spacing:-.02em;margin-top:1.6vmin;}
+  /* molecula: nucleo no centro, cada frente e um atomo preso por um fio (posicoes vem do script) */
+  .hub{position:relative;flex:none;height:82vmin;--d:15vmin;background:radial-gradient(closest-side, rgba(58,111,255,.10), transparent);}
+  .orbita{position:absolute;left:50%;top:50%;width:70vmin;height:60vmin;margin:-30vmin 0 0 -35vmin;border-radius:50%;border:.2vmin dashed rgba(58,111,255,.16);}
+  .orbita + .orbita{width:48vmin;height:40vmin;margin:-20vmin 0 0 -24vmin;border-style:solid;border-color:rgba(58,111,255,.07);}
+  .nucleo{
+    position:absolute;left:50%;top:50%;z-index:2;width:17vmin;height:17vmin;margin:-8.5vmin 0 0 -8.5vmin;border-radius:50%;
+    display:grid;place-items:center;color:#fff;font-size:3.3vmin;font-weight:800;letter-spacing:-.02em;
+    background:radial-gradient(circle at 35% 28%, #3A3A3D, #1C1C1E 55%, #0D0D0E);
+    box-shadow:inset 0 .3vmin .5vmin rgba(255,255,255,.16), inset 0 -1vmin 2vmin rgba(0,0,0,.55),
+               0 0 0 .3vmin rgba(58,111,255,.6), 0 0 0 1.6vmin rgba(58,111,255,.12), 0 0 7vmin rgba(58,111,255,.35);
+  }
+  /* pulso de luz clara: por cima do azul (z-index -1 dentro do nucleo) e transbordando como halo; e o unico pulso
+     do nucleo, para o flash da luz poder recomecar ele do ponto mais fraco sem salto */
+  /* elemento de verdade (nao ::before): o flash do script anima ele sem a opcao pseudoElement, que so existe do WebView 84 em diante */
+  .nucleo .clipe{width:8.6vmin;height:auto;aspect-ratio:350 / 475;} /* cores padrao: azul e branco */
+  .halo{
+    position:absolute;top:-2.5vmin;right:-2.5vmin;bottom:-2.5vmin;left:-2.5vmin;z-index:-1;border-radius:50%;pointer-events:none;
+    /* aro: transparente sobre o disco (borda a 77% do halo) para o clipe nao lavar, brilho logo fora dela */
+    background:radial-gradient(closest-side, rgba(160,190,255,0) 70%, rgba(215,228,255,.8) 79%, rgba(120,160,255,.35) 88%, rgba(58,111,255,0));
+    animation:brilho 3.6s ease-in-out infinite;
+  }
+  @keyframes brilho{0%,100%{opacity:.12;transform:scale(.88)}50%{opacity:.85;transform:scale(1.04)}}
+  /* luz que corre pelo fio (criada pelo script, por cima do atomo), em duas camadas com `transform`, que todo WebView
+     anima: a .luz anda no eixo do braco e a <i> de dentro estica no meio do caminho (onde corre mais) e volta redonda.
+     Separadas para o esticar nao multiplicar o deslocamento */
+  .luz{position:absolute;left:0;top:-1.6vmin;width:3.2vmin;height:3.2vmin;margin-left:-1.6vmin;pointer-events:none;}
+  .luz > i{
+    /* brilho todo no gradiente: box-shadow fica so do lado de fora e deixava uma aura escura por dentro da borda */
+    position:absolute;top:0;right:0;bottom:0;left:0;border-radius:50%;
+    background:radial-gradient(closest-side, #fff, #E3ECFF 34%, rgba(160,190,255,.45) 64%, rgba(160,190,255,0));
+  }
+  /* luz da volta: maior e mais forte, para ser vista enquanto o inicio ainda esta aparecendo */
+  .luz.forte{top:-3vmin;width:6vmin;height:6vmin;margin-left:-3vmin;}
+  .braco{position:absolute;left:50%;top:50%;width:0;height:0;transform:rotate(var(--a));animation:balanca var(--ds) ease-in-out var(--dl) infinite alternate;}
+  @keyframes balanca{from{transform:rotate(calc(var(--a) - 2.5deg))}to{transform:rotate(calc(var(--a) + 2.5deg))}}
+  /* fio, forma do fio e atomo usam os mesmos tempos: estica (cintura fina, pontas conicas), volta alem do ponto
+     (engrossa no meio), repica de leve e assenta, como elastico. --k1..3 (escala do fio) vem do script */
+  .fio{
+    position:absolute;left:var(--r0);top:-1.5vmin;width:var(--v);height:3vmin;overflow:visible;transform-origin:0 50%;
+    animation:estica var(--de) ease-in-out var(--dl) infinite;
+  }
+  @keyframes estica{40%{transform:scaleX(var(--k1))}62%{transform:scaleX(var(--k2))}80%{transform:scaleX(var(--k3))}}
+  /* meia-espessura no viewBox (1 unidade = .15vmin): pontas / meio */
+  .fio path{fill:var(--azul);fill-opacity:.7;d:path("M0 -5 C33 -4.33 67 -4.33 100 -5 L100 5 C67 4.33 33 4.33 0 5 Z");animation:forma var(--de) ease-in-out var(--dl) infinite;}
+  @keyframes forma{
+    40%{d:path("M0 -7 C33 1 67 1 100 -7 L100 7 C67 -1 33 -1 0 7 Z")}
+    62%{d:path("M0 -4 C33 -7.33 67 -7.33 100 -4 L100 4 C67 7.33 33 7.33 0 4 Z")}
+    80%{d:path("M0 -5.5 C33 -2.83 67 -2.83 100 -5.5 L100 5.5 C67 2.83 33 2.83 0 5.5 Z")}
+  }
+  .no{position:absolute;left:var(--l);top:0;margin:calc(var(--d) / -2) 0 0 calc(var(--d) / -2);transform:rotate(var(--ra));animation:vai var(--de) ease-in-out var(--dl) infinite;}
+  @keyframes vai{
+    40%{transform:translateX(calc((var(--k1) - 1) * var(--v))) rotate(var(--ra))}
+    62%{transform:translateX(calc((var(--k2) - 1) * var(--v))) rotate(var(--ra))}
+    80%{transform:translateX(calc((var(--k3) - 1) * var(--v))) rotate(var(--ra))}
+  }
+  .atomo{
+    width:var(--d);height:var(--d);border-radius:50%;border-color:rgba(58,111,255,.32);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;
+    transition:transform .35s cubic-bezier(.3,1.6,.5,1), border-color .15s;isolation:isolate;
+  }
+  /* celula acesa pela luz: esfera azul por inteiro + halo, sob o texto (z-index -1). O script anima no atomo
+     (herdados pela camada ::after): --lx/--ly = onde a luz esta, --lr = raio do brilho em volta dela, e --dreno,
+     que so escurece o texto/icone quando o meio da celula esta aceso (ate 30%) e clareia ate 70% */
+  @property --dreno{syntax:'<number>';inherits:true;initial-value:1.2;}
+  @property --lx{syntax:'<length>';inherits:true;initial-value:0px;}
+  @property --ly{syntax:'<length>';inherits:true;initial-value:0px;}
+  @property --lr{syntax:'<length>';inherits:true;initial-value:0px;}
+  /* --k: 0 = escuro (meio aceso, dreno ate .3), 1 = claro (dreno a partir de .7). Mistura feita com rgb(calc()) e nao
+     color-mix, que so existe do Chrome 111 em diante e o WebView do totem pode ser mais velho */
+  /* reservas para WebView sem registro/clamp (abaixo do 79): celula apagada e icone azul em vez de acesa e sem icone */
+  .atomo{--dreno:1.2;--lx:0px;--ly:0px;--lr:0px;stroke:var(--azul);
+    --k:clamp(0, (var(--dreno) - .3) * 2.5, 1);color:var(--light);}
+  .atomo .ico{stroke:rgb(calc(255 - 197 * var(--k)), calc(255 - 144 * var(--k)), 255);}
+  .atomo::after{
+    /* 3vmin maior que o atomo: a esfera vai ate 75% do raio e o resto e o halo, para a mascara varrer os dois juntos */
+    content:"";position:absolute;top:-3vmin;right:-3vmin;bottom:-3vmin;left:-3vmin;z-index:-1;border-radius:50%;pointer-events:none;
+    background:radial-gradient(circle at 40% 34%, rgba(238,243,255,.9), rgba(238,243,255,0) 30%),
+               radial-gradient(closest-side, var(--azul), #1F55FF 74%, rgba(58,111,255,.5) 75.5%, rgba(58,111,255,0));
+    /* o brilho irradia da luz: circulo com centro nela, borda suave de 2.5vmin (igual a SUAVE_BRILHO no script) */
+    -webkit-mask-image:radial-gradient(circle at var(--lx) var(--ly), #000 calc(var(--lr) - 2.5vmin), transparent var(--lr));
+    mask-image:radial-gradient(circle at var(--lx) var(--ly), #000 calc(var(--lr) - 2.5vmin), transparent var(--lr));
+  }
+  .atomo .ico{width:2.9vmin;height:2.9vmin;margin-bottom:.6vmin;}
+  .atomo b{max-width:12.5vmin;font-size:2.1vmin;font-weight:700;line-height:1.1;letter-spacing:-.01em;}
+  .atomo small{margin-top:.4vmin;max-width:11.5vmin;font-size:1.25vmin;line-height:1.25;opacity:.68;} /* herda a cor do atomo */
+  .atomo:active{transform:scale(.9);border-color:var(--azul);}
+  /* processos de uma area: brotam do atomo tocado (mesmo braco/fio/atomo da molecula, menores) */
+  .filho .ico{width:2.6vmin;height:2.6vmin;margin-bottom:.5vmin;}
+  .filho b{max-width:10vmin;font-size:1.6vmin;line-height:1.15;}
+  .hub > .braco{transition:opacity .5s;}
+  .hub.aberta > .braco:not(.foco){opacity:.22;}
+  .home.com-ramo{overflow:hidden;} /* o leque passa da caixa do inicio: sem barra de rolagem enquanto aberto */
+  .braco.foco{z-index:1;}
+  .pain:active, .chip:active, .cta:active, .seta:active, .voltar:active{transform:scale(.96);border-color:var(--azul);}
+
+  .pains{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2.5vmin;margin-top:2vmin;}
+  .pain{
+    display:flex;flex-direction:column;justify-content:space-between;min-height:13vmin;padding:2.6vmin;border-radius:1.8vmin;
+    font-size:2.9vmin;font-weight:700;line-height:1.2;transition:transform .15s, border-color .15s;
+  }
+  .pain .ico{width:3.4vmin;height:3.4vmin;margin-top:2vmin;}
+  /* modo leve: sem animacao nem transicao de CSS (o script tambem pula as dele); tudo vai direto ao estado final */
+  html.lite *, html.lite *::before, html.lite *::after{animation:none !important;transition:none !important;}
+  html.lite .atomo.acesa{--dreno:0;}
+  html.lite .atomo.acesa::after{-webkit-mask-image:none;mask-image:none;}
+  /* menu lateral: desce sozinho (rolagem de verdade, entao o dedo tambem rola); para quando tocam e volta depois */
+  .menu{position:relative;margin-top:2vmin;height:46vmin;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;
+    -webkit-mask-image:linear-gradient(transparent, #000 7%, #000 93%, transparent);mask-image:linear-gradient(transparent, #000 7%, #000 93%, transparent);}
+  .menu::-webkit-scrollbar{display:none;}
+  .menu .func + .func{margin-top:1.4vmin;}
+  .func{display:flex;align-items:center;width:100%;padding:1.8vmin 2.2vmin;border-radius:1.6vmin;transition:transform .15s, border-color .15s;}
+  .func > .ico{width:3.4vmin;height:3.4vmin;margin-right:2vmin;}
+  .func span{flex:1;min-width:0;}
+  .func b{display:block;font-family:"Ibrand","JUST Sans",Arial,sans-serif;font-size:2.5vmin;font-weight:700;line-height:1.15;}
+  .func small{display:block;margin-top:.5vmin;font-size:1.7vmin;line-height:1.3;color:var(--muted);}
+  .func .seta-p{width:2.6vmin;height:2.6vmin;margin-left:1.4vmin;opacity:.6;}
+  .func:active{transform:scale(.97);border-color:var(--azul);}
+  .modo{display:flex;align-items:center;margin-top:2.4vmin;font-size:2.2vmin;font-weight:600;color:var(--muted);}
+  .modo small{margin-left:1vmin;font-size:1.8vmin;font-weight:400;opacity:.7;}
+  .modo .trilho{position:relative;flex:none;width:6.2vmin;height:3.4vmin;margin-right:1.6vmin;border-radius:2vmin;background:rgba(255,255,255,.16);transition:background .2s;}
+  .modo .trilho i{position:absolute;top:.4vmin;left:.4vmin;width:2.6vmin;height:2.6vmin;border-radius:50%;background:#fff;transition:transform .2s;}
+  .modo[aria-checked="true"]{color:var(--light);}
+  .modo[aria-checked="true"] .trilho{background:var(--marca);}
+  .modo[aria-checked="true"] .trilho i{transform:translateX(2.8vmin);}
+  .cta{
+    display:block;width:100%;margin-top:3vmin;padding:3vmin;border-radius:1.8vmin;
+    background:var(--marca);color:#fff;font-size:3.4vmin;font-weight:700;text-align:center;transition:transform .15s;
+  }
+
+  /* ===== detalhe de uma area ou de um processo ===== */
+  /* fundo solido da mesma cor das ilustracoes: no fade sobre o inicio o retangulo delas nao aparece */
+  #detail{background:var(--dark);}
+  .detail{position:absolute;top:0;right:0;bottom:0;left:0;padding:14vmin 14vmin 8vmin;display:grid;grid-template-columns:minmax(0,1fr);align-content:center;gap:3.5vmin;}
+  .detail .name{font-size:13vmin;margin-top:1.6vmin;}
+  .detail .name.longo{font-size:9.5vmin;}
+  .detail .q{font-size:8.5vmin;font-weight:700;line-height:1.05;letter-spacing:-.02em;margin-top:1.6vmin;}
+  .detail .claim{max-width:100%;font-size:4.4vmin;margin-top:2.5vmin;}
+  .ill{width:100%;max-height:32vh;object-fit:contain;}
+  .galeria{position:relative;display:block;width:100%;height:50vmin;border-radius:2vmin;padding:2vmin 2vmin 8.5vmin;}
+  .galeria .tela{position:absolute;top:2vmin;right:2vmin;bottom:8.5vmin;left:2vmin;margin:0;display:flex;align-items:center;justify-content:center;opacity:0;transition:opacity .7s ease;}
+  .galeria .tela.on{opacity:1;}
+  .galeria img{max-width:100%;max-height:100%;object-fit:contain;border-radius:1vmin;background:#fff;box-shadow:0 1.5vmin 4vmin rgba(0,0,0,.5);}
+  .galeria .doc img{max-height:90%;background:#fff;border-radius:.6vmin;box-shadow:0 2vmin 5vmin rgba(0,0,0,.55);transform:rotate(-1.2deg);}
+  .galeria .cel img{background:none;box-shadow:none;mix-blend-mode:lighten;}
+  .galeria figcaption{position:absolute;left:0;right:0;top:100%;margin-top:.7vmin;text-align:center;font-size:2.1vmin;line-height:1.25;color:var(--muted);}
+  .galeria .pontos{position:absolute;left:0;right:0;bottom:1.4vmin;display:flex;justify-content:center;}
+  .galeria .pontos i{width:1vmin;height:1vmin;border-radius:50%;margin-left:.9vmin;background:rgba(255,255,255,.25);}
+  .galeria .pontos i.on{background:var(--azul);}
+  /* mapa da cidade: motor Leaflet local (roda sem internet); com internet o fundo do OpenStreetMap aparece por baixo dos pontos */
+  .mapa{position:relative;display:block;width:100%;height:50vmin;border-radius:2vmin;overflow:hidden;padding:0;}
+  .mapa .leaflet-container{position:absolute;top:0;right:0;bottom:0;left:0;border-radius:2vmin;font:inherit;
+    background-color:#10151B;background-image:linear-gradient(rgba(58,111,255,.08) 1px, transparent 1px), linear-gradient(90deg, rgba(58,111,255,.08) 1px, transparent 1px);background-size:4vmin 4vmin;}
+  .mapa .leaflet-tile{filter:invert(1) hue-rotate(185deg) brightness(.9) contrast(.85) saturate(.6);}
+  .mapa .leaflet-control-attribution{background:rgba(10,10,10,.7);color:#A3A3A3;font-size:1.3vmin;}
+  .mapa .leaflet-control-attribution a{color:#A3A3A3;}
+  .mapa .leaflet-control-zoom a{width:5vmin;height:5vmin;line-height:5vmin;font-size:3vmin;background:#1A1E1F;color:#fff;border-color:#333;}
+  .mapa .leaflet-popup-content-wrapper,.mapa .leaflet-popup-tip{background:#1A1E1F;color:#fff;}
+  .mapa .leaflet-popup-content{margin:1.4vmin 2vmin;font-size:1.9vmin;line-height:1.35;}
+  .mapa .leaflet-popup-content b{display:block;font-size:2.1vmin;}
+  .mapa-leg{position:absolute;left:1.6vmin;bottom:1.6vmin;z-index:500;padding:1.2vmin 1.6vmin;border-radius:1.2vmin;background:rgba(10,10,10,.78);font-size:1.7vmin;line-height:1.7;pointer-events:none;}
+  .mapa-leg i{display:inline-block;width:1.4vmin;height:1.4vmin;margin-right:.8vmin;border-radius:50%;vertical-align:-.1vmin;}
+  .mapa-leg i.eq{background:none;border:.3vmin solid #5FD0C4;}
+  .mapa-sinal{position:absolute;right:1.6vmin;top:1.6vmin;z-index:500;padding:.8vmin 1.4vmin;border-radius:1vmin;background:rgba(10,10,10,.78);font-size:1.5vmin;color:var(--muted);pointer-events:none;}
+  .ill-ico{width:34vmin;height:34vmin;border-radius:50%;display:flex;align-items:center;justify-content:center;margin:0 auto;}
+  .ill-ico .ico{width:45%;height:45%;stroke-width:1.5;}
+  .chips{display:flex;align-items:center;flex-wrap:wrap;margin:-1vmin 0 -1vmin -2vmin;font-size:2vmin;font-weight:700;letter-spacing:.22em;color:var(--muted);text-transform:uppercase;}
+  .chip{
+    display:inline-flex;align-items:center;font-size:3vmin;letter-spacing:0;text-transform:none;color:var(--azul);
+    border:.3vmin solid var(--azul);border-radius:1.4vmin;padding:1.4vmin 2.8vmin;transition:transform .15s;
+  }
+  .chips > *{margin:1vmin 0 1vmin 2vmin;}
+  .chip .ico{width:2.8vmin;height:2.8vmin;margin-left:1.2vmin;}
+  .arg{padding:2.4vmin 3vmin;border-radius:1.8vmin;border-left:.6vmin solid var(--marca);font-size:2.8vmin;line-height:1.4;}
+  .arg i{display:block;margin-bottom:.8vmin;font-style:normal;font-size:1.9vmin;font-weight:700;letter-spacing:.22em;color:var(--azul);text-transform:uppercase;}
+  .itens{list-style:none;display:grid;gap:1.8vmin;}
+  .itens li{position:relative;padding-left:4vmin;font-size:3vmin;line-height:1.35;color:var(--muted);}
+  .itens li::before{content:"";position:absolute;left:0;top:.65em;width:2vmin;height:.45vmin;background:var(--azul);border-radius:.2vmin;}
+  /* setas nas laterais, no meio da altura: no totem em pe a parte de baixo fica baixa demais para tocar.
+     A faixa nao pega toque (so as setas, e so com a tela ativa: no fade de saida elas nao podem roubar o toque do inicio) */
+  .bottom{position:absolute;left:2vmin;right:2vmin;top:50%;margin-top:-5.5vmin;display:flex;justify-content:space-between;pointer-events:none;}
+  .screen.on .seta{pointer-events:auto;}
+  .seta{width:11vmin;height:11vmin;border-radius:50%;display:flex;align-items:center;justify-content:center;transition:transform .15s;}
+  .seta .ico{width:4.4vmin;height:4.4vmin;}
+
+  /* ===== contato ===== */
+  .contact{position:absolute;top:0;right:0;bottom:0;left:0;padding:14vmin 8vmin 8vmin;display:flex;flex-direction:column;justify-content:center;}
+  .contact > * + *{margin-top:5vmin;}
+  .contact .big{font-size:8vmin;font-weight:700;line-height:1.08;letter-spacing:-.02em;}
+  .contact .sub{font-size:3.2vmin;color:var(--muted);}
+  .qr{display:flex;flex-wrap:wrap;}
+  .qr figure + figure{margin-left:5vmin;}
+  .qr figure{text-align:center;}
+  .qr img{width:30vmin;height:30vmin;background:#fff;padding:1.6vmin;border-radius:1.6vmin;image-rendering:pixelated;}
+  .qr figcaption{font-size:2vmin;font-weight:700;letter-spacing:.18em;color:var(--muted);margin-top:1.4vmin;}
+  .dados{display:flex;flex-wrap:wrap;margin-right:-8vmin;margin-bottom:-4vmin;}
+  .dados > div{margin:0 8vmin 4vmin 0;}
+  .dados .lb{font-size:2.1vmin;font-weight:700;letter-spacing:.22em;color:var(--azul);text-transform:uppercase;}
+  .dados .vl{font-size:4.4vmin;font-weight:700;margin-top:1.2vmin;}
+  .dados .vl small{display:block;font-size:2.8vmin;font-weight:400;color:var(--muted);margin-top:1vmin;}
+
+  /* retrato (totem em pe): mesmos ajustes do original */
+  @media (orientation: portrait){
+    .home > * + *{margin-top:4vmin;}
+    .home > :first-child{margin-top:auto;}
+    .home > :last-child{margin-bottom:auto;}
+    .menu{height:32vmin;}
+    .galeria{height:58vmin;}
+    .detail .videos{height:70vmin;}
+    /* detalhe em pe: coluna com o mesmo centro "seguro" do inicio; se a tela for mais quadrada (4:3) ele rola em vez de
+       esconder o titulo atras da barra do topo e os itens atras das setas */
+    .detail{display:flex;flex-direction:column;overflow-y:auto;gap:0;}
+    .detail > *{flex-shrink:0;}
+    .detail > * + *{margin-top:3.5vmin;}
+    .detail > :first-child{margin-top:auto;}
+    .detail > :last-child{margin-bottom:auto;}
+    .detail > .chips{margin-top:2.5vmin;margin-bottom:-1vmin;}
+    #attract .slide{padding:12vmin 9vmin 20vmin;}
+    .name{font-size:13vmin;}
+    .cover h1{font-size:11vmin;}
+    .cover h2{font-size:5.6vmin;}
+    .claim{font-size:5vmin;max-width:100%;}
+    .state h2{font-size:8.4vmin;}
+    .state p{max-width:100%;}
+    .cred h2{font-size:6.2vmin;}
+  }
+  /* paisagem: ecossistema a esquerda, dores e contato a direita; detalhe em duas colunas */
+  @media (orientation: landscape){
+    .home{
+      display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);grid-template-areas:"hub intro" "hub side";
+      align-content:center;column-gap:7vmin;row-gap:3.5vmin;padding:12vmin 6vmin 5vmin;
+    }
+    .intro{grid-area:intro;align-self:end;}
+    .hub{grid-area:hub;}
+    .side{grid-area:side;align-self:start;}
+    .pains{grid-template-columns:1fr;gap:1.8vmin;}
+    .pain{min-height:0;flex-direction:row;align-items:center;padding:2.2vmin 2.6vmin;font-size:2.7vmin;}
+    .pain .ico{margin:0 0 0 2vmin;}
+    .menu{height:auto;max-height:48vmin;}
+
+    /* linhas vazias 1fr em cima e embaixo: centralizam o texto quando cabe e somem quando transborda (ai rola),
+       sem cortar o titulo atras da barra do topo; align-content: safe center so funciona do WebView 115 em diante */
+    .detail{
+      grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto auto auto minmax(0,1fr) 0;
+      grid-template-areas:". ill" "txt ill" "chips ill" "itens arg" "fim arg" ". arg";
+      align-content:stretch;align-items:center;column-gap:6vmin;row-gap:0;padding:13vmin 15vmin 8vmin;overflow-y:auto;
+    }
+    /* sem row-gap (as linhas vazias ganhariam espaco extra): as mesmas distancias de antes em margem.
+       Com chips: 3.5vmin menos 1vmin das margens dos chips; produto sem chips: 2 x 3.5vmin, como a linha vazia dava */
+    .detail > .chips{margin-top:2.5vmin;margin-bottom:-1vmin;}
+    .detail > .itens{margin-top:3.5vmin;}
+    .detail > .ill + .itens{margin-top:7vmin;}
+    .detail .txt{grid-area:txt;align-self:end;}
+    .ill{grid-area:ill;max-height:62vh;}
+    .chips{grid-area:chips;}
+    .itens{grid-area:itens;align-self:start;}
+    .arg{grid-area:arg;margin-top:3.5vmin;align-self:start;}
+    .detail .claim{font-size:3.9vmin;}
+    .ill-ico{width:30vmin;height:30vmin;align-self:end;}
+    .galeria{align-self:end;height:42vmin;max-height:none;}
+    .mapa{grid-area:ill;align-self:end;height:46vmin;max-height:none;}
+    .detail .videos{grid-area:ill;align-self:end;height:42vmin;}
+    .detail .videos .vleg{font-size:1.8vmin;min-height:4.8vmin;}
+    .detail .chip{font-size:2.3vmin;padding:1vmin 2vmin;}
+    .detail .chips{font-size:1.6vmin;}
+    .detail .name.longo, .detail:has(.chips) .name{font-size:9vmin;}
+    .detail:has(.chips) .claim{font-size:3.4vmin;}
+    .detail:has(.chips) .itens li{font-size:2.4vmin;}
+    .detail:has(.chips) > .itens{margin-top:2.5vmin;}
+    .detail:has(.chips) .arg{font-size:2.4vmin;}
+    .itens li{font-size:2.7vmin;}
+  }
+
+  /* ===================== v4: mais visual ===================== */
+  /* telas reais numa janela de navegador desenhada, com zoom lento e um reflexo de luz quando entram */
+  .galeria .janela{position:relative;display:flex;flex-direction:column;width:100%;height:100%;border-radius:1.2vmin;overflow:hidden;
+    background:#0F1218;box-shadow:0 0 0 .2vmin rgba(58,111,255,.35), 0 1.8vmin 5vmin rgba(0,0,0,.55), 0 0 8vmin rgba(58,111,255,.18);}
+  .galeria .janela img{flex:1 1 auto;min-height:0;width:100%;max-width:none;max-height:none;object-fit:contain;background:none;border-radius:0;box-shadow:none;transform-origin:50% 30%;}
+  .jbarra{flex:none;display:flex;align-items:center;height:3.2vmin;padding:0 1.4vmin;background:#1E2430;}
+  .jbarra i{width:1vmin;height:1vmin;margin-right:.7vmin;border-radius:50%;background:#FF5F57;}
+  .jbarra i:nth-child(2){background:#FEBC2E;} .jbarra i:nth-child(3){background:#28C840;margin-right:1.6vmin;}
+  .jbarra span{flex:1;max-width:36vmin;padding:.35vmin 1.4vmin;border-radius:1vmin;background:rgba(255,255,255,.08);font-size:1.35vmin;color:#A9B4C8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .galeria .tela.on .janela img{animation:kb 9s ease-out both;}
+  @keyframes kb{from{transform:scale(1)}to{transform:scale(1.05)}}
+  .galeria .janela::after{content:"";position:absolute;top:0;bottom:0;left:-40%;width:30%;pointer-events:none;
+    background:linear-gradient(100deg, transparent, rgba(255,255,255,.35), transparent);transform:skewX(-12deg);opacity:0;}
+  .galeria .tela.on .janela::after{animation:reflexo 1.6s .3s ease-out;}
+  @keyframes reflexo{0%{left:-40%;opacity:1}100%{left:120%;opacity:0}}
+  html.suave .galeria .tela.on .janela img{animation:none;}
+
+  /* videos do item com indice: toque numa capa troca o video; ao terminar, passa para o proximo */
+  .videos{position:relative;display:flex;flex-direction:column;width:100%;height:56vmin;padding:1.8vmin;border-radius:2vmin;}
+  .videos video{flex:1 1 auto;min-height:0;width:100%;border-radius:1.2vmin;background:#000;object-fit:contain;
+    box-shadow:0 0 0 .2vmin rgba(58,111,255,.35), 0 1.5vmin 4vmin rgba(0,0,0,.5);}
+  .vleg{margin-top:1.2vmin;font-size:2vmin;line-height:1.35;color:var(--light);min-height:5.4vmin;}
+  .vleg b{color:var(--azul);margin-right:.8vmin;}
+  .vlista{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1.2vmin;margin-top:1vmin;}
+  .vbtn{position:relative;display:block;border-radius:1vmin;overflow:hidden;border:.3vmin solid transparent;transition:border-color .2s, transform .15s;}
+  .vbtn img{width:100%;aspect-ratio:16 / 9;object-fit:cover;opacity:.55;transition:opacity .2s;}
+  .vbtn span{position:absolute;left:0;right:0;bottom:0;padding:.6vmin .8vmin;font-size:1.45vmin;font-weight:700;line-height:1.15;
+    background:linear-gradient(transparent, rgba(0,0,0,.85));}
+  .vbtn.on{border-color:var(--azul);} .vbtn.on img{opacity:1;}
+  .vbtn:active{transform:scale(.95);}
+  .vbtn i{position:absolute;top:.6vmin;left:.6vmin;width:2.6vmin;height:2.6vmin;border-radius:50%;background:var(--marca);font-style:normal;
+    font-size:1.4vmin;font-weight:800;display:flex;align-items:center;justify-content:center;}
+
+  /* icone grande do detalhe (itens sem tela): disco com aro de luz girando */
+  .ill-ico{position:relative;background:radial-gradient(circle at 35% 30%, rgba(58,111,255,.35), rgba(10,10,10,0) 65%), #12161C;}
+  .ill-ico::after{content:"";position:absolute;top:-1vmin;right:-1vmin;bottom:-1vmin;left:-1vmin;border-radius:50%;pointer-events:none;
+    background:conic-gradient(from 0deg, transparent 0 62%, rgba(58,111,255,.9) 80%, #E3ECFF 84%, transparent 86%);
+    -webkit-mask:radial-gradient(closest-side, transparent 93%, #000 94%);mask:radial-gradient(closest-side, transparent 93%, #000 94%);
+    animation:gira 6s linear infinite;}
+  @keyframes gira{to{transform:rotate(360deg)}}
+  html.suave .ill-ico::after{animation:none;}
+
+  /* vitrine: esteira de telas reais em perspectiva */
+  .tit{font-size:6.2vmin;font-weight:700;line-height:1.08;letter-spacing:-.02em;margin-top:2vmin;}
+  .tit em{font-style:normal;color:var(--azul);}
+  .esteira{position:relative;margin:3.5vmin -10vmin 0;height:38vmin;perspective:120vmin;overflow:hidden;
+    -webkit-mask-image:linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);mask-image:linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);}
+  .esteira .palco{position:absolute;top:0;right:0;bottom:0;left:0;transform:rotateX(14deg) rotateZ(-4deg);transform-origin:50% 50%;}
+  .fila{position:absolute;left:0;display:flex;width:max-content;animation:corre 60s linear infinite;}
+  .fila:first-child{top:1vmin;}
+  .fila + .fila{top:19.5vmin;animation-direction:reverse;animation-duration:70s;}
+  .fila img{height:16.5vmin;width:auto;margin-right:2.4vmin;border-radius:1vmin;background:#fff;
+    box-shadow:0 0 0 .2vmin rgba(58,111,255,.3), 0 1.4vmin 3vmin rgba(0,0,0,.55);}
+  @keyframes corre{to{transform:translateX(-50%)}}
+  html.suave .fila{animation-duration:240s;}
+
+  /* vitrine: IA (conversa desenhada) */
+  .conversa{display:flex;flex-direction:column;margin-top:3vmin;max-width:120vmin;}
+  .balao{max-width:72%;padding:1.8vmin 2.6vmin;border-radius:2.4vmin;font-size:2.6vmin;line-height:1.35;opacity:0;}
+  .balao.eu{align-self:flex-end;background:var(--marca);color:#fff;border-bottom-right-radius:.6vmin;}
+  .balao.ia{align-self:flex-start;margin-top:2.4vmin;border-bottom-left-radius:.6vmin;}
+  .balao.ia small{display:block;margin-top:1.4vmin;font-size:1.9vmin;color:var(--azul);letter-spacing:.04em;}
+  .slide.on .balao{animation:surgeBalao .6s cubic-bezier(.2,.8,.3,1.2) forwards;}
+  .slide.on .balao.eu{animation-delay:.9s;} .slide.on .balao.ia{animation-delay:2.6s;}
+  @keyframes surgeBalao{from{opacity:0;transform:translateY(2vmin) scale(.92)}to{opacity:1;transform:none}}
+  .digitando{display:inline-flex;margin-right:1.4vmin;vertical-align:middle;}
+  .digitando i{width:1vmin;height:1vmin;margin-right:.6vmin;border-radius:50%;background:var(--azul);animation:pisca 1s infinite;}
+  .digitando i:nth-child(2){animation-delay:.15s} .digitando i:nth-child(3){animation-delay:.3s}
+  @keyframes pisca{50%{opacity:.2}}
+  .barras{display:flex;align-items:flex-end;height:8vmin;margin-top:1.8vmin;}
+  .barras i{flex:1;margin-right:1.2vmin;border-radius:.6vmin .6vmin 0 0;background:linear-gradient(var(--azul), #1F55FF);transform-origin:bottom;transform:scaleY(0);}
+  .slide.on .barras i{animation:cresce .9s cubic-bezier(.2,.8,.3,1) forwards;}
+  .slide.on .barras i:nth-child(1){animation-delay:3.1s}.slide.on .barras i:nth-child(2){animation-delay:3.25s}.slide.on .barras i:nth-child(3){animation-delay:3.4s}
+  .slide.on .barras i:nth-child(4){animation-delay:3.55s}.slide.on .barras i:nth-child(5){animation-delay:3.7s}.slide.on .barras i:nth-child(6){animation-delay:3.85s}
+  @keyframes cresce{to{transform:scaleY(1)}}
+  .tags{display:flex;flex-wrap:wrap;margin:2.4vmin 0 0 -1.4vmin;}
+  .tags span{margin:1vmin 0 0 1.4vmin;padding:.9vmin 1.8vmin;border-radius:3vmin;border:.25vmin solid rgba(58,111,255,.55);font-size:1.9vmin;font-weight:600;color:#DDE6FF;}
+  html.lite .balao{opacity:1;} html.lite .barras i{transform:none;}
+
+  /* vitrine: certidoes acendendo etapa por etapa */
+  .fluxo{display:flex;align-items:center;margin-top:6vmin;}
+  .etapa{flex:1;min-width:0;padding:3vmin 2vmin;border-radius:2vmin;text-align:center;}
+  .etapa .ico{width:6vmin;height:6vmin;margin:0 auto 1.6vmin;stroke:#5A6170;}
+  .etapa b{display:block;font-family:"Ibrand",Arial,sans-serif;font-size:3.4vmin;}
+  .etapa small{display:block;margin-top:.8vmin;font-size:1.9vmin;color:var(--muted);}
+  .etapa .ok{display:inline-block;margin-top:1.6vmin;padding:.6vmin 1.6vmin;border-radius:2vmin;font-size:1.8vmin;font-weight:700;color:#0A0A0A;background:#3DD68C;opacity:0;transform:scale(.6);}
+  .elo{flex:none;width:6vmin;height:.5vmin;margin:0 1vmin;border-radius:.3vmin;background:rgba(255,255,255,.12);overflow:hidden;}
+  .elo i{display:block;height:100%;background:var(--azul);transform:scaleX(0);transform-origin:left;}
+  .slide.on .etapa{animation:liga .5s ease forwards;}
+  .slide.on .etapa .ok{animation:carimbo .45s cubic-bezier(.3,1.6,.5,1) forwards;}
+  .slide.on .elo i{animation:cresceX .6s ease forwards;}
+  .slide.on .etapa:nth-child(1), .slide.on .etapa:nth-child(1) .ok{animation-delay:1s;}
+  .slide.on .elo:nth-child(2) i{animation-delay:1.6s;}
+  .slide.on .etapa:nth-child(3), .slide.on .etapa:nth-child(3) .ok{animation-delay:2.2s;}
+  .slide.on .elo:nth-child(4) i{animation-delay:2.8s;}
+  .slide.on .etapa:nth-child(5), .slide.on .etapa:nth-child(5) .ok{animation-delay:3.4s;}
+  @keyframes liga{to{box-shadow:0 0 0 .3vmin var(--azul), 0 0 6vmin rgba(58,111,255,.35);}}
+  @keyframes carimbo{to{opacity:1;transform:none}}
+  @keyframes cresceX{to{transform:scaleX(1)}}
+  .slide.on .etapa .ico{animation:icoAcende .5s ease forwards;animation-delay:inherit;}
+  @keyframes icoAcende{to{stroke:var(--azul)}}
+  .robo{display:flex;align-items:center;margin-top:5vmin;font-size:2.8vmin;line-height:1.4;color:var(--muted);}
+  .robo .ico{width:6vmin;height:6vmin;margin-right:2.4vmin;padding:1.2vmin;border-radius:50%;background:rgba(58,111,255,.15);}
+  html.lite .etapa .ok{opacity:1;transform:none;} html.lite .elo i{transform:none;}
+  @keyframes cresceY{to{transform:scaleY(1)}}
+  @media (orientation: portrait){ .fluxo{flex-direction:column;align-items:stretch;} .elo{width:.5vmin;height:4vmin;margin:1vmin auto;}
+    .elo i{transform-origin:top;transform:scaleY(0);} .slide.on .elo i{animation-name:cresceY;} html.lite .elo i{transform:none;}
+    .esteira{height:52vmin;} .tit{font-size:6.4vmin;} }
+  /* zoom: toque na tela da galeria abre em tela cheia; toque amplia, arrastar move, pinça com dois dedos */
+  .galeria .tela.on img{cursor:zoom-in;}
+  .galeria .tela.on::before{content:"";position:absolute;right:1vmin;top:1vmin;z-index:2;width:4.6vmin;height:4.6vmin;border-radius:50%;pointer-events:none;
+    background:rgba(10,10,10,.6) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='6'/%3E%3Cpath d='M20 20l-4.2-4.2M11 8.5v5M8.5 11h5'/%3E%3C/svg%3E") center/62% no-repeat;
+    border:1px solid rgba(255,255,255,.25);animation:lupa 2.4s ease-in-out infinite;}
+  @keyframes lupa{0%,100%{transform:scale(1);}50%{transform:scale(1.12);}}
+  #zoom{position:fixed;inset:0;z-index:9000;display:flex;align-items:center;justify-content:center;background:rgba(5,6,10,.94);opacity:0;pointer-events:none;transition:opacity .3s ease;touch-action:none;}
+  #zoom.on{opacity:1;pointer-events:auto;}
+  #zoom .zcaixa{position:absolute;inset:7vmin 9vmin 11vmin;display:flex;align-items:center;justify-content:center;overflow:hidden;}
+  #zoom img{max-width:100%;max-height:100%;object-fit:contain;border-radius:1vmin;background:#fff;box-shadow:0 2vmin 6vmin rgba(0,0,0,.6);transform-origin:50% 50%;transition:transform .35s ease;will-change:transform;cursor:zoom-in;user-select:none;-webkit-user-drag:none;}
+  #zoom img.cel{background:none;box-shadow:none;}
+  #zoom.ampliado img{cursor:grab;}
+  #zoom.arrastando img{transition:none;}
+  #zoom .zleg{position:absolute;left:8vmin;right:8vmin;bottom:3vmin;text-align:center;font-size:2.4vmin;color:#fff;opacity:.9;}
+  #zoom .zdica{position:absolute;left:0;right:0;top:2.2vmin;text-align:center;font-size:1.8vmin;color:var(--muted);}
+  #zoom button{position:absolute;display:flex;align-items:center;justify-content:center;width:7vmin;height:7vmin;border-radius:50%;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;font-size:4vmin;line-height:1;cursor:pointer;}
+  #zoom .zfechar{right:2vmin;top:2vmin;}
+  #zoom .zant{left:1vmin;top:50%;margin-top:-3.5vmin;}
+  #zoom .zprox{right:1vmin;top:50%;margin-top:-3.5vmin;}
+  #zoom.um .zant,#zoom.um .zprox{display:none;}
+</style>
+</head>
+<body>
+<!-- logo oficial (vetor do logo-arquivos.pdf); cores por variavel: --cA/--cB clipe, --nt "not", --pp "paper", --tg slogan -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><g id="clipe"><path fill="var(--cA)" d="M464.1 408.8 L411.5 299.2 C392.3 259.2 335.0 216.4 259.0 252.9 C183.0 289.4 180.5 360.8 199.7 400.9 L271.8 551.0 C279.1 566.2 297.4 572.6 312.6 565.3 L312.6 565.3 C327.9 558.0 334.3 539.7 327.0 524.4 L255.7 375.7 C240.0 343.1 256.8 316.8 283.5 304.0 C310.3 291.2 341.3 294.4 357.0 327.1 L408.9 435.3 C416.2 450.6 434.5 457.0 449.8 449.7 L449.8 449.7 C465.0 442.4 471.5 424.1 464.1 408.8"/><path fill="var(--cB)" d="M336.7 343.1 C329.4 327.9 311.1 321.4 295.8 328.7 L295.8 328.7 C280.6 336.1 274.1 354.4 281.5 369.6 L352.8 518.3 C368.5 551.0 351.6 577.2 324.9 590.1 C298.2 602.9 267.2 599.6 251.5 566.9 L199.6 458.7 C192.3 443.5 174.0 437.0 158.7 444.4 L158.7 444.4 C143.4 451.7 137.0 470.0 144.3 485.2 L196.9 594.8 C216.1 634.9 273.5 677.6 349.4 641.2 C425.4 604.7 427.9 533.2 408.7 493.2 Z"/></g><g id="nome"><path fill="var(--nt)" d="M774.4 426.6 L774.4 565.6 L718.4 565.6 L718.4 428.0 C718.4 394.9 694.2 379.9 667.1 379.9 C640.1 379.9 615.8 394.9 615.8 428.0 L615.8 565.6 L559.8 565.6 L559.8 426.6 C559.8 386.0 590.2 328.2 667.1 328.2 C744.1 328.2 774.4 386.0 774.4 426.6 M916.2 518.4 C955.3 518.4 981.0 492.8 981.0 449.4 C981.0 406.0 955.3 380.4 916.2 380.4 C877.5 380.4 851.8 406.0 851.8 449.4 C851.8 492.8 877.5 518.4 916.2 518.4 M916.6 329.1 C988.9 329.1 1037.0 377.1 1037.0 449.0 C1037.0 521.2 988.9 569.7 916.6 569.7 C844.3 569.7 795.8 521.2 795.8 449.0 C795.8 377.1 844.3 329.1 916.6 329.1 M1175.9 568.8 C1099.5 568.8 1058.9 530.1 1058.9 458.3 L1058.9 239.1 L1114.8 239.1 L1114.8 332.4 L1168.0 332.4 L1168.0 383.7 L1114.8 383.7 L1114.8 457.8 C1114.8 500.3 1132.1 517.5 1175.9 517.5 Z"/><path fill="var(--pp)" d="M1313.5 379.9 C1274.8 379.9 1249.2 405.6 1249.2 449.0 C1249.2 492.3 1274.8 518.0 1313.5 518.0 C1352.7 518.0 1378.4 492.3 1378.4 449.0 C1378.4 405.6 1352.7 379.9 1313.5 379.9 M1193.2 658.8 L1193.2 448.5 C1193.2 373.4 1246.8 328.6 1314.9 328.6 C1385.8 328.6 1434.3 376.7 1434.3 448.5 C1434.3 520.8 1385.8 569.3 1317.7 569.3 C1284.1 569.3 1260.4 557.2 1249.2 542.7 L1249.2 658.8 Z M1573.8 380.4 C1534.6 380.4 1508.9 406.0 1508.9 449.4 C1508.9 492.8 1534.6 518.4 1573.8 518.4 C1612.5 518.4 1638.1 492.8 1638.1 449.4 C1638.1 406.0 1612.5 380.4 1573.8 380.4 M1694.1 449.9 L1694.1 565.6 L1638.1 565.6 L1638.1 543.2 C1626.9 557.6 1603.1 569.7 1569.1 569.7 C1501.5 569.7 1453.0 521.2 1453.0 449.0 C1453.0 377.1 1501.5 329.1 1573.3 329.1 C1645.6 329.1 1694.1 377.6 1694.1 449.9 M1840.5 379.9 C1801.8 379.9 1776.2 405.6 1776.2 449.0 C1776.2 492.3 1801.8 518.0 1840.5 518.0 C1879.7 518.0 1905.4 492.3 1905.4 449.0 C1905.4 405.6 1879.7 379.9 1840.5 379.9 M1720.2 658.8 L1720.2 448.5 C1720.2 373.4 1773.8 328.6 1841.9 328.6 C1912.8 328.6 1961.3 376.7 1961.3 448.5 C1961.3 520.8 1912.8 569.3 1844.7 569.3 C1811.2 569.3 1787.4 557.2 1776.2 542.7 L1776.2 658.8 Z M2159.5 416.3 C2149.8 393.5 2128.8 380.4 2100.8 380.4 C2073.3 380.4 2052.3 393.5 2042.5 416.3 Z M2153.5 493.3 L2214.6 493.3 C2199.2 540.4 2157.7 569.7 2101.2 569.7 C2029.0 569.7 1980.4 521.2 1980.4 449.0 C1980.4 377.1 2029.0 329.1 2101.2 329.1 C2173.5 329.1 2221.6 377.1 2221.6 449.0 C2221.6 455.5 2221.1 461.5 2220.6 467.6 L2038.3 467.6 C2044.3 499.8 2067.7 518.4 2100.8 518.4 C2124.1 518.4 2142.3 509.6 2153.5 493.3 M2358.7 328.2 L2358.7 379.5 C2321.4 379.5 2299.0 397.6 2299.0 435.0 L2299.0 565.6 L2243.0 565.6 L2243.0 435.0 C2243.0 364.1 2287.8 328.2 2358.7 328.2"/></g><path id="slogan" fill="var(--tg)" d="M1387.6 732.2 C1391.9 732.2 1395.4 730.7 1398.0 727.5 C1400.6 724.4 1401.9 720.4 1401.9 715.4 C1401.9 710.4 1400.6 706.4 1398.0 703.3 C1395.4 700.3 1391.9 698.7 1387.6 698.7 C1383.2 698.7 1379.8 700.3 1377.2 703.4 C1374.5 706.5 1373.2 710.5 1373.2 715.5 C1373.2 720.4 1374.5 724.5 1377.2 727.6 C1379.8 730.7 1383.2 732.2 1387.6 732.2 M1388.8 760.9 C1383.3 760.9 1378.5 759.8 1374.6 757.5 C1370.7 755.2 1368.0 751.9 1366.5 747.7 L1374.4 744.8 C1376.4 750.8 1381.2 753.7 1388.8 753.7 C1392.9 753.7 1396.1 752.6 1398.4 750.4 C1400.8 748.2 1401.9 745.1 1401.9 740.9 L1401.9 730.8 L1401.3 730.8 C1397.8 736.8 1392.4 739.9 1385.2 739.9 C1381.1 739.9 1377.5 738.9 1374.4 736.8 C1371.3 734.8 1368.8 731.9 1367.2 728.2 C1365.5 724.6 1364.6 720.3 1364.6 715.5 C1364.6 710.6 1365.5 706.4 1367.2 702.7 C1368.8 699.0 1371.3 696.2 1374.4 694.1 C1377.5 692.1 1381.1 691.1 1385.2 691.1 C1392.4 691.1 1397.8 694.1 1401.3 700.2 L1401.9 700.2 L1402.9 692.0 L1411.0 692.0 C1410.7 697.8 1410.6 706.2 1410.6 717.1 L1410.6 741.2 C1410.6 745.2 1409.7 748.6 1408.0 751.6 C1406.3 754.6 1403.8 756.9 1400.6 758.5 C1397.3 760.1 1393.4 760.9 1388.8 760.9 M1440.2 741.8 C1435.5 741.8 1431.4 740.7 1427.8 738.4 C1424.3 736.2 1421.6 733.2 1419.6 729.3 C1417.7 725.5 1416.8 721.2 1416.8 716.4 C1416.8 711.6 1417.7 707.3 1419.6 703.5 C1421.5 699.7 1424.2 696.7 1427.7 694.4 C1431.3 692.2 1435.4 691.1 1440.1 691.1 C1444.4 691.1 1448.2 692.0 1451.4 693.9 C1454.7 695.9 1457.2 698.6 1459.0 702.3 C1460.8 705.9 1461.7 710.2 1461.7 715.2 C1461.7 716.7 1461.7 718.1 1461.5 719.4 L1421.3 719.4 L1421.3 712.5 L1457.5 712.5 L1453.5 717.6 C1453.6 717.1 1453.6 716.7 1453.6 716.2 L1453.6 714.9 C1453.6 709.7 1452.4 705.6 1449.9 702.6 C1447.5 699.7 1444.2 698.2 1440.1 698.2 C1435.6 698.2 1432.0 699.9 1429.4 703.2 C1426.7 706.5 1425.4 710.9 1425.4 716.4 C1425.4 722.0 1426.7 726.4 1429.4 729.7 C1432.1 733.0 1435.7 734.6 1440.2 734.6 C1443.0 734.6 1445.5 734.0 1447.5 732.6 C1449.6 731.3 1451.3 729.3 1452.8 726.5 L1460.4 729.2 C1458.7 733.4 1456.1 736.5 1452.7 738.6 C1449.2 740.7 1445.1 741.8 1440.2 741.8 M1485.6 741.8 C1480.8 741.8 1476.5 740.8 1472.8 738.7 C1469.1 736.7 1466.6 733.5 1465.3 729.2 L1472.6 726.7 C1473.5 729.5 1475.1 731.6 1477.5 733.0 C1480.0 734.4 1482.6 735.1 1485.6 735.1 C1488.6 735.1 1491.0 734.4 1492.7 733.1 C1494.4 731.8 1495.2 730.1 1495.2 728.0 C1495.2 726.5 1494.7 725.2 1493.8 724.2 C1492.8 723.2 1491.5 722.5 1490.0 722.0 C1488.5 721.5 1486.5 720.9 1483.9 720.2 C1480.2 719.3 1477.2 718.3 1474.9 717.4 C1472.6 716.4 1470.6 714.9 1468.9 712.8 C1467.3 710.8 1466.4 707.9 1466.4 704.4 C1466.4 701.8 1467.2 699.5 1468.6 697.5 C1470.0 695.4 1472.1 693.9 1474.7 692.7 C1477.4 691.6 1480.4 691.1 1483.9 691.1 C1488.5 691.1 1492.4 692.1 1495.7 694.0 C1499.0 696.0 1501.3 698.9 1502.4 702.6 L1495.1 705.2 C1494.3 702.7 1492.8 700.8 1490.8 699.6 C1488.9 698.4 1486.6 697.8 1483.9 697.8 C1481.0 697.8 1478.7 698.4 1477.2 699.6 C1475.6 700.9 1474.8 702.5 1474.8 704.4 C1474.8 706.0 1475.3 707.3 1476.3 708.2 C1477.3 709.2 1478.6 710.0 1480.0 710.5 C1481.5 711.1 1483.6 711.7 1486.3 712.4 C1490.0 713.3 1492.9 714.2 1495.2 715.2 C1497.5 716.1 1499.5 717.6 1501.1 719.7 C1502.8 721.7 1503.6 724.5 1503.6 728.0 C1503.6 732.2 1501.9 735.5 1498.6 738.0 C1495.4 740.5 1491.0 741.8 1485.6 741.8 M1528.5 741.8 C1524.5 741.8 1521.2 740.6 1518.7 738.2 C1516.3 735.8 1515.1 732.4 1515.1 727.9 L1515.1 699.2 L1505.5 699.2 L1505.5 692.0 L1515.7 692.0 L1517.8 678.6 L1523.7 678.6 L1523.7 692.0 L1537.8 692.0 L1537.8 699.2 L1523.7 699.2 L1523.7 727.6 C1523.7 729.9 1524.2 731.7 1525.4 732.8 C1526.5 734.0 1528.0 734.6 1529.9 734.6 C1532.2 734.6 1534.5 733.9 1536.7 732.6 L1539.5 738.5 C1537.7 739.7 1535.9 740.6 1534.2 741.1 C1532.5 741.5 1530.6 741.8 1528.5 741.8 M1548.6 683.0 C1548.6 679.3 1549.4 676.6 1550.9 674.9 C1552.5 673.3 1554.3 672.4 1556.4 672.4 C1557.9 672.4 1559.2 672.7 1560.4 673.4 C1561.5 674.1 1562.8 675.0 1564.2 676.2 C1565.3 677.1 1566.1 677.7 1566.7 678.1 C1567.3 678.4 1567.9 678.6 1568.5 678.6 C1569.5 678.6 1570.2 678.1 1570.6 677.0 C1571.1 675.9 1571.3 674.4 1571.3 672.4 L1577.3 672.4 L1577.3 675.4 C1577.3 679.1 1576.6 681.8 1575.1 683.4 C1573.6 685.0 1571.8 685.8 1569.6 685.8 C1568.1 685.8 1566.7 685.5 1565.5 684.8 C1564.3 684.1 1563.1 683.2 1561.7 682.0 C1560.6 681.1 1559.8 680.5 1559.2 680.2 C1558.6 679.8 1558.0 679.6 1557.4 679.6 C1556.5 679.6 1555.9 680.1 1555.4 681.0 C1554.9 682.0 1554.7 683.6 1554.7 685.8 L1548.6 685.8 Z M1557.8 741.8 C1553.0 741.8 1549.2 740.5 1546.3 737.9 C1543.4 735.2 1541.9 731.8 1541.9 727.4 C1541.9 722.7 1543.6 719.0 1547.1 716.3 C1550.5 713.6 1555.6 712.0 1562.4 711.6 L1575.7 710.9 L1575.7 717.8 L1563.8 718.5 C1559.4 718.9 1556.0 719.7 1553.7 721.0 C1551.4 722.4 1550.3 724.4 1550.3 727.1 C1550.3 729.4 1551.1 731.1 1552.7 732.5 C1554.3 733.8 1556.5 734.4 1559.3 734.4 C1562.1 734.4 1564.6 733.7 1567.0 732.2 C1569.3 730.7 1571.1 728.6 1572.5 726.0 C1573.8 723.5 1574.5 720.5 1574.5 717.3 L1574.5 708.5 C1574.5 705.1 1573.4 702.6 1571.3 700.8 C1569.1 699.1 1566.4 698.2 1563.0 698.2 C1559.6 698.2 1556.8 699.0 1554.7 700.6 C1552.5 702.2 1550.9 704.6 1549.9 707.6 L1542.4 704.9 C1543.5 700.5 1545.9 697.1 1549.6 694.7 C1553.4 692.3 1557.8 691.1 1563.0 691.1 C1569.2 691.1 1574.0 692.6 1577.5 695.6 C1581.0 698.6 1582.8 702.8 1582.8 708.2 L1582.8 714.8 C1582.8 726.3 1583.0 735.0 1583.3 740.8 L1576.1 740.8 L1575.1 732.0 L1574.5 732.0 C1572.9 735.2 1570.8 737.6 1567.9 739.2 C1565.1 740.9 1561.7 741.8 1557.8 741.8 M1612.2 734.1 C1616.6 734.1 1620.2 732.5 1622.9 729.3 C1625.7 726.1 1627.0 721.8 1627.0 716.4 C1627.0 711.1 1625.7 706.8 1622.9 703.6 C1620.2 700.3 1616.6 698.7 1612.2 698.7 C1607.7 698.7 1604.1 700.3 1601.4 703.6 C1598.7 706.8 1597.3 711.1 1597.3 716.4 C1597.3 721.8 1598.7 726.1 1601.4 729.3 C1604.1 732.5 1607.7 734.1 1612.2 734.1 M1612.2 741.8 C1607.5 741.8 1603.3 740.7 1599.8 738.4 C1596.2 736.2 1593.5 733.2 1591.6 729.3 C1589.7 725.5 1588.7 721.2 1588.7 716.4 C1588.7 711.6 1589.7 707.3 1591.6 703.5 C1593.5 699.7 1596.2 696.7 1599.8 694.4 C1603.3 692.2 1607.5 691.1 1612.2 691.1 C1616.9 691.1 1621.0 692.2 1624.6 694.4 C1628.1 696.7 1630.8 699.7 1632.8 703.5 C1634.7 707.3 1635.6 711.6 1635.6 716.4 C1635.6 721.2 1634.7 725.5 1632.8 729.3 C1630.8 733.2 1628.1 736.2 1624.6 738.4 C1621.0 740.7 1616.9 741.8 1612.2 741.8 M1681.6 741.8 C1676.8 741.8 1672.7 740.7 1669.2 738.4 C1665.6 736.2 1662.9 733.2 1661.0 729.3 C1659.1 725.5 1658.1 721.2 1658.1 716.4 C1658.1 711.6 1659.1 707.3 1661.0 703.5 C1662.9 699.7 1665.6 696.7 1669.2 694.4 C1672.7 692.2 1676.8 691.1 1681.6 691.1 C1686.5 691.1 1690.8 692.3 1694.5 694.8 C1698.1 697.2 1700.7 700.9 1702.2 705.8 L1694.0 708.8 C1692.8 705.3 1691.1 702.8 1689.0 701.2 C1686.9 699.5 1684.4 698.7 1681.6 698.7 C1677.1 698.7 1673.5 700.3 1670.8 703.6 C1668.1 706.8 1666.7 711.1 1666.7 716.4 C1666.7 721.8 1668.1 726.1 1670.8 729.3 C1673.5 732.5 1677.1 734.1 1681.6 734.1 C1684.5 734.1 1687.1 733.3 1689.3 731.6 C1691.5 730.0 1693.2 727.5 1694.5 724.1 L1702.7 727.0 C1701.1 731.8 1698.4 735.5 1694.6 738.0 C1690.8 740.5 1686.5 741.8 1681.6 741.8 M1729.1 734.1 C1733.6 734.1 1737.2 732.5 1739.9 729.3 C1742.6 726.1 1743.9 721.8 1743.9 716.4 C1743.9 711.1 1742.6 706.8 1739.9 703.6 C1737.2 700.3 1733.6 698.7 1729.1 698.7 C1724.6 698.7 1721.1 700.3 1718.4 703.6 C1715.6 706.8 1714.3 711.1 1714.3 716.4 C1714.3 721.8 1715.6 726.1 1718.4 729.3 C1721.1 732.5 1724.6 734.1 1729.1 734.1 M1729.1 741.8 C1724.4 741.8 1720.3 740.7 1716.7 738.4 C1713.2 736.2 1710.5 733.2 1708.5 729.3 C1706.6 725.5 1705.7 721.2 1705.7 716.4 C1705.7 711.6 1706.6 707.3 1708.5 703.5 C1710.5 699.7 1713.2 696.7 1716.7 694.4 C1720.3 692.2 1724.4 691.1 1729.1 691.1 C1733.8 691.1 1738.0 692.2 1741.5 694.4 C1745.0 696.7 1747.8 699.7 1749.7 703.5 C1751.6 707.3 1752.6 711.6 1752.6 716.4 C1752.6 721.2 1751.6 725.5 1749.7 729.3 C1747.8 733.2 1745.0 736.2 1741.5 738.4 C1738.0 740.7 1733.8 741.8 1729.1 741.8 M1758.8 718.1 C1758.8 706.5 1758.6 697.8 1758.3 692.0 L1766.4 692.0 L1767.3 699.7 L1768.0 699.7 C1769.4 696.9 1771.5 694.8 1774.1 693.3 C1776.7 691.8 1779.5 691.1 1782.6 691.1 C1786.3 691.1 1789.4 691.9 1791.8 693.5 C1794.3 695.1 1796.2 697.4 1797.5 700.6 L1798.2 700.6 C1799.8 697.6 1802.0 695.2 1804.8 693.6 C1807.5 691.9 1810.7 691.1 1814.2 691.1 C1819.5 691.1 1823.5 692.7 1826.3 695.9 C1829.1 699.2 1830.5 704.1 1830.5 710.7 L1830.5 740.8 L1821.9 740.8 L1821.9 711.8 C1821.9 707.6 1821.0 704.3 1819.3 702.1 C1817.5 699.8 1815.0 698.7 1811.7 698.7 C1809.3 698.7 1807.1 699.3 1805.1 700.6 C1803.2 701.8 1801.7 703.5 1800.6 705.7 C1799.5 707.8 1799.0 710.2 1799.0 713.0 L1799.0 740.8 L1790.4 740.8 L1790.4 711.8 C1790.4 707.6 1789.5 704.3 1787.7 702.1 C1785.9 699.8 1783.4 698.7 1780.1 698.7 C1777.7 698.7 1775.5 699.3 1773.6 700.6 C1771.6 701.8 1770.1 703.5 1769.0 705.7 C1767.9 707.8 1767.4 710.2 1767.4 713.0 L1767.4 740.8 L1758.8 740.8 Z M1857.3 718.1 C1857.3 706.5 1857.2 697.8 1856.9 692.0 L1865.0 692.0 L1865.9 699.7 L1866.5 699.7 C1868.0 696.9 1870.0 694.8 1872.7 693.3 C1875.3 691.8 1878.1 691.1 1881.2 691.1 C1884.9 691.1 1887.9 691.9 1890.4 693.5 C1892.9 695.1 1894.8 697.4 1896.1 700.6 L1896.8 700.6 C1898.4 697.6 1900.5 695.2 1903.3 693.6 C1906.1 691.9 1909.2 691.1 1912.7 691.1 C1918.0 691.1 1922.1 692.7 1924.9 695.9 C1927.7 699.2 1929.1 704.1 1929.1 710.7 L1929.1 740.8 L1920.5 740.8 L1920.5 711.8 C1920.5 707.6 1919.6 704.3 1917.8 702.1 C1916.0 699.8 1913.5 698.7 1910.3 698.7 C1907.8 698.7 1905.7 699.3 1903.7 700.6 C1901.8 701.8 1900.2 703.5 1899.2 705.7 C1898.1 707.8 1897.5 710.2 1897.5 713.0 L1897.5 740.8 L1888.9 740.8 L1888.9 711.8 C1888.9 707.6 1888.0 704.3 1886.2 702.1 C1884.5 699.8 1881.9 698.7 1878.7 698.7 C1876.3 698.7 1874.1 699.3 1872.1 700.6 C1870.2 701.8 1868.7 703.5 1867.6 705.7 C1866.5 707.8 1866.0 710.2 1866.0 713.0 L1866.0 740.8 L1857.3 740.8 Z M1958.3 741.8 C1953.6 741.8 1949.4 740.7 1945.9 738.4 C1942.4 736.2 1939.6 733.2 1937.7 729.3 C1935.8 725.5 1934.9 721.2 1934.9 716.4 C1934.9 711.6 1935.8 707.3 1937.7 703.5 C1939.6 699.7 1942.3 696.7 1945.8 694.4 C1949.4 692.2 1953.5 691.1 1958.2 691.1 C1962.5 691.1 1966.2 692.0 1969.5 693.9 C1972.7 695.9 1975.3 698.6 1977.1 702.3 C1978.9 705.9 1979.8 710.2 1979.8 715.2 C1979.8 716.7 1979.7 718.1 1979.5 719.4 L1939.4 719.4 L1939.4 712.5 L1975.6 712.5 L1971.6 717.6 C1971.7 717.1 1971.7 716.7 1971.7 716.2 L1971.7 714.9 C1971.7 709.7 1970.5 705.6 1968.0 702.6 C1965.6 699.7 1962.3 698.2 1958.2 698.2 C1953.7 698.2 1950.1 699.9 1947.4 703.2 C1944.8 706.5 1943.5 710.9 1943.5 716.4 C1943.5 722.0 1944.8 726.4 1947.5 729.7 C1950.2 733.0 1953.8 734.6 1958.3 734.6 C1961.1 734.6 1963.5 734.0 1965.6 732.6 C1967.7 731.3 1969.4 729.3 1970.8 726.5 L1978.5 729.2 C1976.8 733.4 1974.2 736.5 1970.7 738.6 C1967.3 740.7 1963.1 741.8 1958.3 741.8 M1986.0 718.1 C1986.0 706.5 1985.9 697.8 1985.6 692.0 L1993.7 692.0 L1994.7 700.2 L1995.3 700.2 C1997.1 697.3 1999.3 695.1 2002.2 693.5 C2005.0 691.9 2008.1 691.1 2011.5 691.1 C2017.2 691.1 2021.7 692.8 2024.9 696.3 C2028.0 699.8 2029.6 705.1 2029.6 712.1 L2029.6 740.8 L2021.0 740.8 L2021.0 712.6 C2021.0 708.0 2020.0 704.5 2017.9 702.2 C2015.9 699.9 2013.0 698.7 2009.2 698.7 C2006.4 698.7 2003.9 699.4 2001.6 700.7 C1999.4 702.1 1997.7 703.9 1996.5 706.3 C1995.3 708.6 1994.7 711.2 1994.7 714.0 L1994.7 740.8 L1986.0 740.8 Z M2058.8 734.1 C2063.2 734.1 2066.8 732.5 2069.5 729.3 C2072.3 726.1 2073.6 721.8 2073.6 716.4 C2073.6 711.1 2072.3 706.8 2069.5 703.6 C2066.8 700.3 2063.2 698.7 2058.8 698.7 C2054.3 698.7 2050.7 700.3 2048.0 703.6 C2045.3 706.8 2043.9 711.1 2043.9 716.4 C2043.9 721.8 2045.3 726.1 2048.0 729.3 C2050.7 732.5 2054.3 734.1 2058.8 734.1 M2058.8 741.8 C2054.1 741.8 2049.9 740.7 2046.4 738.4 C2042.8 736.2 2040.1 733.2 2038.2 729.3 C2036.3 725.5 2035.3 721.2 2035.3 716.4 C2035.3 711.6 2036.3 707.3 2038.2 703.5 C2040.1 699.7 2042.8 696.7 2046.4 694.4 C2049.9 692.2 2054.1 691.1 2058.8 691.1 C2063.5 691.1 2067.6 692.2 2071.2 694.4 C2074.7 696.7 2077.4 699.7 2079.3 703.5 C2081.3 707.3 2082.2 711.6 2082.2 716.4 C2082.2 721.2 2081.3 725.5 2079.3 729.3 C2077.4 733.2 2074.7 736.2 2071.2 738.4 C2067.6 740.7 2063.5 741.8 2058.8 741.8 M2106.3 741.8 C2101.5 741.8 2097.3 740.8 2093.6 738.7 C2089.8 736.7 2087.3 733.5 2086.0 729.2 L2093.3 726.7 C2094.2 729.5 2095.9 731.6 2098.3 733.0 C2100.7 734.4 2103.4 735.1 2106.3 735.1 C2109.4 735.1 2111.8 734.4 2113.5 733.1 C2115.2 731.8 2116.0 730.1 2116.0 728.0 C2116.0 726.5 2115.5 725.2 2114.5 724.2 C2113.5 723.2 2112.3 722.5 2110.8 722.0 C2109.3 721.5 2107.2 720.9 2104.6 720.2 C2100.9 719.3 2097.9 718.3 2095.6 717.4 C2093.3 716.4 2091.3 714.9 2089.7 712.8 C2088.0 710.8 2087.2 707.9 2087.2 704.4 C2087.2 701.8 2087.9 699.5 2089.3 697.5 C2090.8 695.4 2092.8 693.9 2095.5 692.7 C2098.1 691.6 2101.2 691.1 2104.7 691.1 C2109.2 691.1 2113.2 692.1 2116.5 694.0 C2119.8 696.0 2122.0 698.9 2123.2 702.6 L2115.9 705.2 C2115.0 702.7 2113.6 700.8 2111.6 699.6 C2109.6 698.4 2107.3 697.8 2104.7 697.8 C2101.8 697.8 2099.5 698.4 2097.9 699.6 C2096.3 700.9 2095.5 702.5 2095.5 704.4 C2095.5 706.0 2096.0 707.3 2097.1 708.2 C2098.1 709.2 2099.3 710.0 2100.8 710.5 C2102.3 711.1 2104.4 711.7 2107.1 712.4 C2110.7 713.3 2113.7 714.2 2116.0 715.2 C2118.3 716.1 2120.3 717.6 2121.9 719.7 C2123.5 721.7 2124.3 724.5 2124.3 728.0 C2124.3 732.2 2122.7 735.5 2119.4 738.0 C2116.1 740.5 2111.8 741.8 2106.3 741.8 M2172.2 734.1 C2176.5 734.1 2180.0 732.5 2182.6 729.3 C2185.2 726.2 2186.5 721.9 2186.5 716.5 C2186.5 711.2 2185.2 706.9 2182.6 703.6 C2180.0 700.3 2176.5 698.7 2172.2 698.7 C2167.8 698.7 2164.4 700.3 2161.7 703.6 C2159.1 706.9 2157.8 711.2 2157.8 716.5 C2157.8 721.9 2159.1 726.2 2161.7 729.3 C2164.4 732.5 2167.8 734.1 2172.2 734.1 M2149.2 718.1 C2149.2 706.5 2149.0 697.8 2148.7 692.0 L2156.9 692.0 L2157.8 700.2 L2158.5 700.2 C2160.2 697.2 2162.4 695.0 2165.0 693.4 C2167.7 691.8 2170.8 691.1 2174.5 691.1 C2178.6 691.1 2182.2 692.1 2185.4 694.2 C2188.5 696.3 2190.9 699.3 2192.6 703.1 C2194.3 707.0 2195.1 711.4 2195.1 716.4 C2195.1 721.5 2194.3 725.9 2192.6 729.7 C2190.9 733.6 2188.5 736.5 2185.4 738.6 C2182.2 740.7 2178.6 741.8 2174.5 741.8 C2170.8 741.8 2167.7 741.0 2165.0 739.4 C2162.4 737.9 2160.2 735.6 2158.5 732.7 L2157.8 732.7 L2157.8 760.0 L2149.2 760.0 Z M2214.9 741.8 C2210.2 741.8 2206.3 740.5 2203.4 737.9 C2200.5 735.2 2199.1 731.8 2199.1 727.4 C2199.1 722.7 2200.8 719.0 2204.2 716.3 C2207.6 713.6 2212.7 712.0 2219.5 711.6 L2232.8 710.9 L2232.8 717.8 L2220.9 718.5 C2216.5 718.9 2213.1 719.7 2210.8 721.0 C2208.5 722.4 2207.4 724.4 2207.4 727.1 C2207.4 729.4 2208.2 731.1 2209.8 732.5 C2211.4 733.8 2213.6 734.4 2216.4 734.4 C2219.2 734.4 2221.8 733.7 2224.1 732.2 C2226.4 730.7 2228.2 728.6 2229.6 726.0 C2230.9 723.5 2231.6 720.5 2231.6 717.3 L2231.6 708.5 C2231.6 705.1 2230.5 702.6 2228.4 700.8 C2226.3 699.1 2223.5 698.2 2220.1 698.2 C2216.7 698.2 2214.0 699.0 2211.8 700.6 C2209.6 702.2 2208.0 704.6 2207.0 707.6 L2199.5 704.9 C2200.6 700.5 2203.0 697.1 2206.8 694.7 C2210.5 692.3 2214.9 691.1 2220.1 691.1 C2226.3 691.1 2231.1 692.6 2234.7 695.6 C2238.2 698.6 2239.9 702.8 2239.9 708.2 L2239.9 714.8 C2239.9 726.3 2240.1 735.0 2240.4 740.8 L2233.2 740.8 L2232.3 732.0 L2231.6 732.0 C2230.1 735.2 2227.9 737.6 2225.0 739.2 C2222.2 740.9 2218.8 741.8 2214.9 741.8 M2271.2 734.1 C2275.5 734.1 2279.0 732.5 2281.6 729.3 C2284.3 726.2 2285.6 721.9 2285.6 716.5 C2285.6 711.2 2284.3 706.9 2281.6 703.6 C2279.0 700.3 2275.5 698.7 2271.2 698.7 C2266.9 698.7 2263.4 700.3 2260.8 703.6 C2258.2 706.9 2256.9 711.2 2256.9 716.5 C2256.9 721.9 2258.2 726.2 2260.8 729.3 C2263.4 732.5 2266.9 734.1 2271.2 734.1 M2248.2 718.1 C2248.2 706.5 2248.1 697.8 2247.8 692.0 L2255.9 692.0 L2256.9 700.2 L2257.5 700.2 C2259.3 697.2 2261.4 695.0 2264.1 693.4 C2266.7 691.8 2269.9 691.1 2273.5 691.1 C2277.7 691.1 2281.3 692.1 2284.4 694.2 C2287.5 696.3 2290.0 699.3 2291.6 703.1 C2293.3 707.0 2294.2 711.4 2294.2 716.4 C2294.2 721.5 2293.3 725.9 2291.6 729.7 C2290.0 733.6 2287.5 736.5 2284.4 738.6 C2281.3 740.7 2277.7 741.8 2273.5 741.8 C2269.9 741.8 2266.7 741.0 2264.1 739.4 C2261.4 737.9 2259.3 735.6 2257.5 732.7 L2256.9 732.7 L2256.9 760.0 L2248.2 760.0 Z M2321.5 741.8 C2316.7 741.8 2312.6 740.7 2309.1 738.4 C2305.5 736.2 2302.8 733.2 2300.9 729.3 C2299.0 725.5 2298.0 721.2 2298.0 716.4 C2298.0 711.6 2298.9 707.3 2300.8 703.5 C2302.7 699.7 2305.4 696.7 2309.0 694.4 C2312.5 692.2 2316.6 691.1 2321.4 691.1 C2325.6 691.1 2329.4 692.0 2332.6 693.9 C2335.9 695.9 2338.4 698.6 2340.3 702.3 C2342.1 705.9 2343.0 710.2 2343.0 715.2 C2343.0 716.7 2342.9 718.1 2342.7 719.4 L2302.5 719.4 L2302.5 712.5 L2338.8 712.5 L2334.8 717.6 C2334.8 717.1 2334.8 716.7 2334.8 716.2 L2334.8 714.9 C2334.8 709.7 2333.6 705.6 2331.2 702.6 C2328.7 699.7 2325.4 698.2 2321.4 698.2 C2316.8 698.2 2313.2 699.9 2310.6 703.2 C2307.9 706.5 2306.6 710.9 2306.6 716.4 C2306.6 722.0 2308.0 726.4 2310.6 729.7 C2313.3 733.0 2316.9 734.6 2321.5 734.6 C2324.3 734.6 2326.7 734.0 2328.8 732.6 C2330.8 731.3 2332.6 729.3 2334.0 726.5 L2341.6 729.2 C2339.9 733.4 2337.3 736.5 2333.9 738.6 C2330.4 740.7 2326.3 741.8 2321.5 741.8 M2349.2 673.8 h8.6 v67.0 h-8.6 Z"/></defs></svg>
+
+<header class="top">
+  <div class="mark"><svg class="logo" viewBox="130 210 2236 474" role="img" aria-label="notPaper"><use href="#clipe"/><use href="#nome"/></svg></div>
+  <button class="voltar vidro" data-go="home"><svg class="ico" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>Início</button>
+</header>
+
+<!-- vitrine: roda sozinha e fala da plataforma (textos da Apostila notPaper); os processos ficam para quem tocar -->
+<section class="screen" id="attract" data-go="home">
+  <!-- abertura: credencial tecnica. Brasoes em brasoes/<id>.png (fundo transparente); sem o arquivo aparece o selo com a sigla -->
+  <div class="slide cred" data-ms="11000">
+    <div class="eyebrow">Capacidade técnica comprovada</div>
+    <h2>Mais de <em>20 anos</em> de experiência<br>em gestão pública digital.</h2>
+    <div class="selos">
+      <figure class="selo"><span class="brasao"><img src="brasoes/min-agricultura.png" alt="" onerror="this.parentNode.classList.add('sem');this.remove()"><b>MAPA</b></span><figcaption>Ministério da Agricultura</figcaption></figure>
+      <figure class="selo"><span class="brasao"><img src="brasoes/min-saude.png" alt="" onerror="this.parentNode.classList.add('sem');this.remove()"><b>MS</b></span><figcaption>Ministério da Saúde</figcaption></figure>
+      <figure class="selo"><span class="brasao"><img src="brasoes/smc-sp.png" alt="" onerror="this.parentNode.classList.add('sem');this.remove()"><b>SMC</b></span><figcaption>Secretaria de Cultura de São Paulo</figcaption></figure>
+      <figure class="selo"><span class="brasao"><img src="brasoes/sao-jose-dos-campos.png" alt="" onerror="this.parentNode.classList.add('sem');this.remove()"><b>SJC</b></span><figcaption>São José dos Campos (URBAM)</figcaption></figure>
+      <figure class="selo"><span class="brasao"><img src="brasoes/brumadinho.png" alt="" onerror="this.parentNode.classList.add('sem');this.remove()"><b>BR</b></span><figcaption>Brumadinho</figcaption></figure>
+      <figure class="selo"><span class="brasao"><img src="brasoes/sao-gotardo.png" alt="" onerror="this.parentNode.classList.add('sem');this.remove()"><b>SG</b></span><figcaption>São Gotardo</figcaption></figure>
+      <figure class="selo"><span class="brasao"><img src="brasoes/perdizes.png" alt="" onerror="this.parentNode.classList.add('sem');this.remove()"><b>PE</b></span><figcaption>Perdizes</figcaption></figure>
+      <figure class="selo mais"><span class="brasao"><b>+</b></span><figcaption>e muitos outros</figcaption></figure>
+    </div>
+    <p class="cred-num"><b>500+</b> projetos implementados<i></i><b>50+</b> especialistas<i></i><b>98%</b> de satisfação</p>
+  </div>
+  <div class="slide cover" data-ms="9000" data-nomark="1">
+    <svg class="logo-capa" viewBox="130 210 2236 560" role="img" aria-label="notPaper, gestão com menos papel"><use href="#clipe"/><use href="#nome"/><use href="#slogan"/></svg>
+    <h1>Gestão pública digital de verdade.</h1>
+    <h2>Automatize processos, elimine o papel e tenha controle total da prefeitura.</h2>
+    <p>Documentos, fluxos, assinatura digital e o App Sua Cidade numa plataforma só.</p>
+  </div>
+  <div class="slide state" data-ms="9000">
+    <h2>O papel fica no armário.<br><em>O processo anda.</em></h2>
+    <p>Digitalização com valor legal e tramitação em nuvem: o servidor acessa e despacha de qualquer lugar, a qualquer hora.</p>
+  </div>
+  <div class="slide state" data-ms="9000">
+    <h2>Sustentável,<br><em>econômico e seguro.</em></h2>
+    <p>Menos gasto com impressão, guarda e transporte de papel. Assinatura com validade legal, trilha de auditoria e conformidade com a LGPD.</p>
+  </div>
+  <div class="slide state" data-ms="9000">
+    <h2>Não é só digitalizar.<br><em>É estruturar o processo.</em></h2>
+    <p>Regras, responsáveis, prazos e rastreabilidade em cada etapa: mais controle, menos retrabalho e decisões mais seguras.</p>
+  </div>
+  <!-- v4: telas reais correndo em perspectiva (as filas sao montadas pelo script a partir de ESTEIRA) -->
+  <div class="slide" data-ms="11000">
+    <div class="eyebrow">Telas reais da plataforma</div>
+    <h2 class="tit">Do protocolo ao pagamento,<br><em>tudo num lugar só.</em></h2>
+    <div class="esteira"><div class="palco"><div class="fila" id="fila1"></div><div class="fila" id="fila2"></div></div></div>
+  </div>
+  <!-- v4: IA integrada (conversa de exemplo) -->
+  <div class="slide" data-ms="11000">
+    <div class="eyebrow">Novo · IA integrada</div>
+    <h2 class="tit">Pergunte.<br><em>A plataforma responde.</em></h2>
+    <div class="conversa">
+      <div class="balao eu">Quais processos de Obras estão atrasados?</div>
+      <div class="balao ia vidro">Montei o painel por setor, com o link para cada processo.
+        <div class="barras"><i style="height:45%"></i><i style="height:80%"></i><i style="height:30%"></i><i style="height:95%"></i><i style="height:60%"></i><i style="height:40%"></i></div>
+        <small>Fonte: processos da própria prefeitura · exemplo ilustrativo</small></div>
+    </div>
+    <div class="tags"><span>Pergunte e eu monto</span><span>Redação de ofícios</span><span>Resumo de documentos</span><span>Pesquisa com OCR</span><span>Assessor por voz</span><span>WhatsApp com IA</span></div>
+  </div>
+  <!-- v4: certidoes de fornecedores conferidas em cada etapa da compra -->
+  <div class="slide" data-ms="10000">
+    <div class="eyebrow">Certidões de fornecedores</div>
+    <h2 class="tit">Certidão vencida<br><em>não passa.</em></h2>
+    <div class="fluxo">
+      <div class="etapa vidro"><svg class="ico" viewBox="0 0 24 24"><path d="M3 21h18M5 21V10l7-5 7 5v11M9 21v-6h6v6"/></svg><b>Licitação</b><small>habilitação</small><span class="ok">Certidões OK</span></div>
+      <div class="elo"><i></i></div>
+      <div class="etapa vidro"><svg class="ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg><b>Empenho</b><small>reserva do recurso</small><span class="ok">Certidões OK</span></div>
+      <div class="elo"><i></i></div>
+      <div class="etapa vidro"><svg class="ico" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="13" rx="2"/><path d="M2 10h20M6 15h4"/></svg><b>Liquidação</b><small>antes do pagamento</small><span class="ok">Certidões OK</span></div>
+    </div>
+    <p class="robo"><svg class="ico" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 8V4M9 14h.01M15 14h.01M2 13v3M22 13v3"/></svg>Um robô emite e reemite as certidões antes de vencer: Federal, FGTS, Trabalhista, Estadual, Municipal e Falência.</p>
+  </div>
+  <div class="slide numeros seis" data-ms="12000">
+    <div class="eyebrow">Na prefeitura</div>
+    <div class="valor"><b>Licitações e Compras</b>da solicitação de compra ao contrato, no rito da modalidade</div>
+    <div class="valor"><b>Ouvidoria, LAI e e-SIC</b>cada pedido do cidadão com protocolo e prazo</div>
+    <div class="valor"><b>Prontuário Eletrônico</b>o dossiê do servidor com acesso restrito e auditado</div>
+    <div class="valor"><b>Gestor On-line</b>em dia, vencendo e atrasado, por setor</div>
+    <div class="valor"><b>Memorando e Circular</b>comunicação interna com protocolo e assinatura</div>
+    <div class="valor"><b>Obras</b>alvará, habite-se e regularização</div>
+  </div>
+  <div class="slide numeros" data-ms="9000">
+    <div class="eyebrow">notPaper em números</div>
+    <div class="valor"><b>500+</b>projetos implementados</div>
+    <div class="valor"><b>20+</b>cidades atendidas</div>
+    <div class="valor"><b>98%</b>de satisfação dos clientes</div>
+    <div class="valor"><b>50+</b>especialistas</div>
+  </div>
+  <div class="slide" data-ms="10000">
+    <div class="eyebrow">No App Sua Cidade</div>
+    <div class="claim">O cidadão pede a poda, avisa do buraco na rua, agenda serviços e acompanha tudo pelo celular.</div>
+    <div class="eyebrow">Transparência</div>
+    <div class="claim">Atos e ações da gestão publicados em tempo real, sem intermediários.</div>
+  </div>
+  <div class="slide state" data-ms="9000">
+    <h2>Em dia, vencendo, atrasado.<br><em>Por setor, de onde estiver.</em></h2>
+    <p>Gestor On-line: painéis gerados pelo próprio uso da plataforma, relatórios por fluxo e por usuário e assinatura pelo celular.</p>
+  </div>
+  <div class="slide state destaque" data-ms="8000" data-light="1">
+    <h2>Menos papel,<br><em>mais cidade.</em></h2>
+    <p>Toque na tela e conheça os processos.</p>
+  </div>
+  <div class="toque">Toque na tela para explorar</div>
+  <div class="bar-wrap"><div class="bar-fill" id="fill"></div></div>
+  <div class="dots" id="dots"></div>
+</section>
+
+<section class="screen" id="home">
+  <main class="home">
+    <div class="intro">
+      <div class="eyebrow">Plataforma de gestão pública</div>
+      <h1>Toque em uma área para conhecer.</h1>
+    </div>
+    <div class="hub" id="hub"><i class="orbita"></i><i class="orbita"></i><div class="nucleo"><i class="halo"></i><svg class="clipe" viewBox="130 210 350 475" role="img" aria-label="notPaper"><use href="#clipe"/></svg></div></div>
+    <div class="side">
+      <div class="eyebrow">Mais funcionalidades</div>
+      <div class="menu" id="menu"></div>
+      <button class="cta" data-go="contact">Fale com a gente</button>
+      <button class="modo" data-lite role="switch" aria-checked="false"><span class="trilho"><i></i></span>Modo leve<small>menos animações</small></button>
+    </div>
+  </main>
+</section>
+
+<section class="screen" id="detail">
+  <main class="detail"></main>
+  <nav class="bottom">
+    <button class="seta vidro" data-passo="-1" aria-label="Anterior"><svg class="ico" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
+    <button class="seta vidro" data-passo="1" aria-label="Próximo"><svg class="ico" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
+  </nav>
+</section>
+
+<section class="screen" id="contact">
+  <main class="contact">
+    <div class="big">Peça uma demonstração<br>aqui no stand.</div>
+    <div class="dados">
+      <div><div class="lb">WhatsApp</div><div class="vl">(11) 94139-8031<small>Telefone (11) 4604-0077</small></div></div>
+      <div><div class="lb">Na web</div><div class="vl">notpaper.com.br<small>contato@notpaper.com.br</small></div></div>
+      <div><div class="lb">Endereço</div><div class="vl">Poá, SP<small>Av. Deputado Castro de Carvalho, 941</small></div></div>
+    </div>
+  </main>
+</section>
+
+<script>
+(function(){
+  // WebView 78-84 nao le @property: registra as mesmas variaveis pelo JS (so onde @property nao existe)
+  if (window.CSS && CSS.registerProperty && !window.CSSPropertyRule) [['--dreno', '<number>', '1.2'], ['--lx', '<length>', '0px'], ['--ly', '<length>', '0px'], ['--lr', '<length>', '0px']]
+    .forEach(function(p){ try { CSS.registerProperty({name: p[0], syntax: p[1], inherits: true, initialValue: p[2]}); } catch (e) {} });
+  var IDLE_MS = 60000; // sem toque por 1 minuto, volta para a vitrine
+  // modo leve: chave no inicio (salva no aparelho). Sem escolha salva, testa se uma animacao de 100 ms chega ao fim:
+  // WebView velho ou que congela animacoes (totem com "remover animacoes") liga o modo leve sozinho
+  var LITE = 'notpaper-lite', lite = false;
+  // modo suave: o aparelho pede movimento reduzido (no Android, "Remover animacoes" ou escala de animacao 0) e o modo
+  // leve esta desligado. Mantem a luz correndo no fio, o brilho das celulas e os fades; tira o que move a tela
+  var reduzido = window.matchMedia ? matchMedia('(prefers-reduced-motion: reduce)') : null, suave = false;
+  function ligarLite(on){
+    lite = on;
+    suave = !on && !!(reduzido && reduzido.matches);
+    document.documentElement.classList.toggle('lite', on);
+    document.documentElement.classList.toggle('suave', suave);
+    var chave = document.querySelector('[data-lite]');
+    if (!chave) return;
+    chave.setAttribute('aria-checked', on ? 'true' : 'false');
+    chave.querySelector('small').textContent = on ? 'sem animações' : suave ? 'movimento reduzido no aparelho' : 'menos animações';
+  }
+  ligarLite(false);
+  if (reduzido) { // mudou a opcao no aparelho com a pagina aberta (addListener: WebView antigo)
+    var mudou = function(){ ligarLite(lite); };
+    if (reduzido.addEventListener) reduzido.addEventListener('change', mudou); else if (reduzido.addListener) reduzido.addListener(mudou);
+  }
+  var salvo = null;
+  try { salvo = localStorage.getItem(LITE); } catch (e) {}
+  if (salvo !== null) ligarLite(salvo === '1');
+  else if (!document.body.animate) ligarLite(true);
+  else if (!document.hidden) { // aba escondida nao anda o relogio das animacoes: o teste daria falso
+    var teste = document.body.appendChild(document.createElement('i'));
+    teste.animate([{opacity: 0}, {opacity: 1}], {duration: 100, fill: 'forwards'});
+    setTimeout(function(){ if (getComputedStyle(teste).opacity !== '1') ligarLite(true); teste.remove(); }, 700);
+  }
+  var ZOOM = 6;        // quanto o inicio aproxima ao entrar num item (o atomo enche a tela)
+  var TRANSICAO = 1400; // ms do fade entre o inicio e um item; o zoom da camera dura um pouco mais
+
+  // processos da Apostila notPaper. AREAS sao os atomos (ordem da orbita, horario a partir do topo);
+  // item com `filhos` mostra seus processos em chips no detalhe. A imagem do detalhe e o icone do item.
+  var AREAS = [{"id": "automacao", "nome": "Automação", "area": "Papel vira processo digital", "icone": "<path d=\"M13 2 3 14h9l-1 8 10-12h-9l1-8z\"/>", "frase": "O papel vira arquivo digital, assinado e acessível de qualquer lugar.", "itens": ["Digitalização com valor legal (Decreto 10.278/2020)", "Assinatura nativa em qualquer processo", "Acesso em nuvem, de qualquer lugar"], "filhos": ["digitalizacao", "assinatura", "nuvem"], "argumento": "O documento sai do armário e entra na busca: assinado, com valor legal e acessível de onde o servidor estiver.", "telas": [{"src": "workflow-licitacao", "leg": "O fluxo desenhado vira processo digital"}, {"src": "gestor-setores", "leg": "Prazos de todos os setores: vencidos, a vencer e em dia"}]}, {"id": "comunicacao", "nome": "Comunicação", "area": "Comunicação interna", "icone": "<path d=\"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z\"/>", "frase": "Memorandos e circulares com protocolo, anexos e assinatura.", "itens": ["Memorando (CI) com protocolo único", "Circular com controle de leitura"], "filhos": ["memorando", "circular"], "argumento": "A comunicação interna ganha protocolo, controle de leitura e assinatura: ninguém mais diz que não recebeu.", "telas": [{"src": "memorando", "leg": "Memorando com protocolo, destino e editor"}, {"src": "circular", "leg": "Circular com prazo de validade"}]}, {"id": "licitacoes", "nome": "Licitações e Compras", "area": "Da demanda ao contrato", "icone": "<path d=\"M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2\"/><rect x=\"9\" y=\"3\" width=\"6\" height=\"4\" rx=\"1\"/><path d=\"M9 12h6M9 16h4\"/>", "frase": "Da solicitação de compra à liberação do contrato, com cada etapa e documento no lugar.", "itens": ["Rito conforme a modalidade (Lei 14.133/2021)", "Documentos obrigatórios controlados em cada etapa", "Manifestação de compras entre secretarias", "Certidões do fornecedor conferidas da habilitação à liquidação"], "filhos": ["licitacao", "contratacao-direta", "contratos"], "argumento": "O processo de compra fica completo e em ordem para o controle interno e o Tribunal de Contas, do pedido ao contrato.", "telas": [{"src": "gestor-licitacoes", "leg": "Licitações no NotPaper Gestor"}, {"src": "licitacao-etapas", "leg": "Etapas reais da licitação, com o que está fora do prazo"}]}, {"id": "ouvidoria-lai", "nome": "Ouvidoria", "area": "LAI e e-SIC", "icone": "<path d=\"M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z\"/><path d=\"M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1\"/>", "frase": "O cidadão pergunta, reclama ou elogia e recebe a resposta, com protocolo e prazo.", "itens": ["Manifestações de ouvidoria encaminhadas ao setor certo", "Pedidos de acesso à informação (Lei 12.527/2011)", "Pelo site ou pelo App Sua Cidade"], "filhos": ["ouvidoria", "esic", "lai"], "argumento": "Prazo legal cumprido e cidadão respondido: menos reclamação repetida e mais transparência para a gestão.", "telas": [{"src": "ouvidoria", "leg": "Ouvidoria: tipo de manifestação e mensagem"}, {"src": "esic", "leg": "e-SIC: pedido de informação"}, {"src": "esic-analise", "leg": "Pedido em análise, com histórico"}]}, {"id": "omnichannel", "nome": "Omnichannel", "area": "WhatsApp, telefone e site com IA", "icone": "<path d=\"M3 18v-6a9 9 0 0 1 18 0v6\"/><path d=\"M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z\"/>", "frase": "WhatsApp, telefone e site com a mesma inteligência e o mesmo histórico, em até 20 idiomas.", "itens": ["Atende 24 horas, 7 dias, inclusive fora do expediente", "Cada pedido vira protocolo no notPaper, com número na hora", "Passa para a central só o que precisa de gente, com a conversa inteira"], "filhos": ["whatsapp", "telefone", "chat-site", "idiomas"], "argumento": "A IA responde só com a base oficial da prefeitura e cita a fonte; quando não sabe, diz que não sabe. A meta do projeto é resolver 70% das conversas sem atendente.", "telas": [{"src": "omni-infrutiferas", "leg": "Antes: ligou, “vou transferir”; no WhatsApp, “aguarde retorno”"}, {"src": "omni-voz", "leg": "Fala: a central entende e já informa o andamento"}, {"src": "omni-whatsapp", "leg": "Escreve: WhatsApp com identificação, documentos e protocolo"}, {"src": "omni-portal", "leg": "Acessa: portal integrado, porta de entrada de cada serviço"}, {"src": "omni-processo", "leg": "Qualquer porta vira processo com contexto, até a resposta"}, {"src": "omni-oracle", "leg": "IA que responde com o dado oficial, não com palpite"}, {"src": "omni-prefeito", "leg": "O prefeito pergunta, a base responde"}]}, {"id": "cadob", "nome": "Obras", "area": "Cadastro de Obras (CADOB)", "icone": "<rect x=\"4\" y=\"2\" width=\"16\" height=\"20\" rx=\"2\"/><path d=\"M9 22v-4h6v4M8 6h.01M12 6h.01M16 6h.01M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01\"/>", "frase": "Recebe dados e documentos, passa pelas áreas que analisam, abre plantas DWG, carimba e assina o projeto.", "itens": ["Plantas DWG abertas na plataforma", "Carimbo da prefeitura no projeto em PDF", "Assinatura de qualquer PDF"], "filhos": ["alvara", "habitese", "regularizacao"], "argumento": "Alvará mais rápido é obra começando antes, taxa entrando no caixa e investidor bem recebido.", "telas": [{"src": "alvara-construcao", "leg": "Alvará real de São Gotardo: emitido no fluxo, com QR Code e 4 assinaturas ICP-Brasil", "doc": true}, {"src": "alvaras-etapas", "leg": "216 alvarás no fluxo, cada um na sua etapa, à vista do gestor"}, {"src": "habitese-etapas", "leg": "78 habite-se em andamento, etapa por etapa"}, {"src": "regularizacao-etapas", "leg": "122 regularizações sob controle"}]}, {"id": "prontuario", "nome": "Prontuário Eletrônico", "area": "Dossiê do servidor", "icone": "<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\"/><circle cx=\"9\" cy=\"7\" r=\"4\"/><path d=\"M17 11l2 2 4-4\"/>", "frase": "A vida funcional do servidor num dossiê digital, com acesso restrito e auditado.", "itens": ["Da admissão à aposentadoria, tudo indexado", "Busca por servidor, matrícula, CPF, evento e período", "Perfis restritos e registro de cada acesso"], "filhos": ["dossie-servidor", "fluxos-rh", "historico-rh"], "argumento": "Um ótimo ponto de partida: valor alto, adoção rápida no RH e o fim da pasta funcional extraviada.", "telas": [{"src": "rh-dossie", "leg": "Dossiê único: admissão, férias, frequência, disciplina e previdência"}, {"src": "prontuario-lista", "leg": "Prontuário único: busca por nome, CPF ou matrícula"}, {"src": "prontuario-ficha", "leg": "Ficha manuscrita de 1998, digitalizada e já no prontuário", "doc": true}, {"src": "prontuario-financeira", "leg": "Ficha financeira antiga: o papel vira consulta em segundos", "doc": true}]}, {"id": "gestor", "nome": "Gestor On-line", "area": "NotPaper Gestor", "icone": "<path d=\"M3 3v18h18\"/><path d=\"M7 15l4-4 3 3 6-6\"/>", "frase": "O prefeito comanda a prefeitura de forma unificada: pergunta à IA, vê no mapa e despacha com prazo.", "itens": ["Todas as secretarias, protocolos, contratos e orçamento num só painel", "A IA responde em gráfico e leva até o documento de origem", "Comando por voz, sem precisar de menu"], "filhos": ["assessor-voz", "pergunte", "mapa-cidade", "despacho-fluxo"], "argumento": "Decisão com dado, não com telefonema: o gargalo aparece no painel antes de virar problema, e cada número tem o documento que o comprova.", "telas": [{"src": "gestor-gabinete", "leg": "Gabinete do prefeito: protocolos, atrasos e recursos"}, {"src": "gestor-pergunte", "leg": "A pergunta vira painel, com a origem de cada número"}, {"src": "gestor-despachos", "leg": "Quadro de despachos com prazo e responsável"}, {"src": "gestor-setores", "leg": "Prazos de todos os setores: vencidos, a vencer e em dia"}]}, {"id": "app", "nome": "App Sua Cidade", "area": "Aplicativo do cidadão", "icone": "<rect x=\"5\" y=\"2\" width=\"14\" height=\"20\" rx=\"2\"/><path d=\"M12 18h.01\"/>", "frase": "Canal único entre a prefeitura e a população, no celular.", "itens": ["Pedidos de serviço pelo app", "Turismo, notícias e agenda da cidade"], "filhos": ["poda", "buracos", "turismo", "social", "feriados"], "argumento": "O app transforma a gestão porque cada pedido vira processo interno, com prazo, responsável e resposta.", "telas": [{"src": "app-home", "leg": "Tela inicial do App Sua Cidade", "cel": true}, {"src": "app-menu2", "leg": "Menu: serviços, transparência, notificações e feriados", "cel": true}, {"src": "app-solicitar", "leg": "Nova solicitação: Ouvidoria ou Carta de Serviços", "cel": true}, {"src": "app-novo-chamado", "leg": "Chamado como cidadão, empresa, turista ou servidor, com foto", "cel": true}, {"src": "app-ouvidoria", "leg": "Ouvidoria com opção anônima ou sigilosa e anexos", "cel": true}, {"src": "app-solicitacoes", "leg": "Minhas solicitações e o andamento", "cel": true}, {"src": "app-notificacao", "leg": "Aviso do protocolo no celular", "cel": true}, {"src": "app-agenda-paciente", "leg": "Consulta para o titular ou dependentes", "cel": true}, {"src": "app-agenda-unidades", "leg": "Unidades de saúde mais próximas, por distância", "cel": true}, {"src": "app-agenda-horarios", "leg": "Horários livres no calendário, direto no celular", "cel": true}, {"src": "app-marketplace-cat", "leg": "Marketplace: o comércio local dentro do app", "cel": true}, {"src": "app-marketplace-lista", "leg": "Comércio e serviços da cidade, por categoria", "cel": true}, {"src": "app-marketplace-perfil", "leg": "Perfil do negócio: fotos, telefone, horários e endereço", "cel": true}, {"src": "app-comunicacao", "leg": "Comunicação Social: notícias da prefeitura", "cel": true}, {"src": "app-avaliacao", "leg": "O cidadão avalia a gestão pública", "cel": true}, {"src": "app-dashboard", "leg": "Dashboard do gestor: prazos de cada setor", "cel": true}]}, {"id": "documentos", "nome": "Documentos", "area": "Documentos do processo", "icone": "<path d=\"M15 2H8a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7z\"/><path d=\"M15 2v5h5M4 8v12a2 2 0 0 0 2 2h10\"/>", "frase": "O processo inteiro em um arquivo, pronto para compartilhar e arquivar.", "itens": ["PDF único", "Protocolo PDF", "Anexos compactados"], "filhos": ["pdf-unico", "protocolo", "anexos-zip"], "argumento": "Atender auditoria, Ministério Público ou pedido de vista passa a ser um download, não uma semana de cópias.", "telas": [{"src": "protocolo", "leg": "Cada protocolo nasce com número e destino"}, {"src": "rh-declaracao", "leg": "Todos os anexos reunidos no mesmo protocolo"}, {"src": "ged-carga-perdizes", "leg": "201.877 documentos digitalizados e indexados"}]}];
+  var PROCESSOS = [{"id": "digitalizacao", "nome": "Digitalização", "area": "Automação", "icone": "<path d=\"M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10\"/>", "frase": "O papel vira arquivo digital com valor legal, pesquisável e guardado em nuvem.", "itens": ["Mesmo valor legal do original (Decreto 10.278/2020)", "Busca por palavra-chave e filtros", "Histórico de quem acessou, alterou e aprovou"], "telas": [{"src": "ged-carga-perdizes", "leg": "Perdizes: 201.877 documentos digitalizados e indexados"}, {"src": "prontuario-ficha", "leg": "Acervo antigo digitalizado e indexado no prontuário do servidor", "doc": true}]}, {"id": "assinatura", "nome": "Assinatura nativa", "area": "Automação", "icone": "<path d=\"M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z\"/><path d=\"m15 5 4 4\"/>", "frase": "Assina em qualquer etapa de qualquer processo sem sair da plataforma: eletrônica avançada ou digital ICP-Brasil.", "itens": ["Internos no fluxo, externos convidados por e-mail", "Hash, data e hora, IP e QR Code de validação", "Validade jurídica (Lei 14.063/2020)"], "telas": [{"src": "assinatura-perdizes", "leg": "Perdizes: 1.453 documentos já assinados no sistema"}, {"src": "assinatura-sg", "leg": "Cada documento na fila de assinatura, com protocolo e anexos"}]}, {"id": "nuvem", "nome": "Acesso em nuvem", "area": "Automação", "icone": "<path d=\"M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9z\"/>", "frase": "O servidor acessa e tramita processos de qualquer lugar, a qualquer hora.", "itens": ["Sem depender do computador da repartição", "Backup automático e acesso protegido"], "telas": [{"src": "gestor-setores", "leg": "Painel na nuvem, de qualquer lugar"}, {"src": "app-dashboard", "leg": "O mesmo painel no celular do gestor", "cel": true}]}, {"id": "memorando", "nome": "Memorando (CI)", "area": "Comunicação interna", "icone": "<rect x=\"2\" y=\"4\" width=\"20\" height=\"16\" rx=\"2\"/><path d=\"m22 7-10 6L2 7\"/>", "frase": "Comunicação interna com protocolo único, anexos, redação com IA e assinatura.", "itens": ["Protocolo, autor e data registrados", "Envio a pessoas, setores ou secretarias", "Só quem criou pode encerrar"], "telas": [{"src": "memorando", "leg": "Memorando: protocolo, autor, destino e mensagem"}]}, {"id": "circular", "nome": "Circular", "area": "Comunicação interna", "icone": "<path d=\"M11 5 6 9H2v6h4l5 4z\"/><path d=\"M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14\"/>", "frase": "Comunicado com prazo de validade para um setor ou grupo de trabalho.", "itens": ["Mostra quem leu e quem não leu", "Comentários registrados", "Encerra sozinha no prazo"], "telas": [{"src": "circular", "leg": "Circular para setor ou grupo de trabalho"}]}, {"id": "licitacao", "nome": "Licitação", "area": "Licitações e Compras", "icone": "<circle cx=\"9\" cy=\"21\" r=\"1\"/><circle cx=\"20\" cy=\"21\" r=\"1\"/><path d=\"M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6\"/>", "frase": "Pregão, concorrência e demais modalidades, da fase interna à homologação.", "itens": ["Fases preparatória, externa e recursal registradas", "Roteamento conforme a modalidade", "Habilitação com as certidões do fornecedor conferidas pelo robô", "Prazos legais e contratos sob controle"], "telas": [{"src": "workflow-licitacao", "leg": "Fluxo real da licitação em Brumadinho, desenhado em BPMN 2.0"}, {"src": "licitacao-etapas", "leg": "Etapas reais da licitação, com o que está fora do prazo"}]}, {"id": "contratacao-direta", "nome": "Dispensa e Inexigibilidade", "area": "Licitações e Compras", "icone": "<path d=\"M12 3v18M5 8l7-5 7 5M3 21h18\"/><path d=\"M5 8l-2 6h4zM19 8l-2 6h4z\"/>", "frase": "Fluxo próprio para a contratação direta, com a justificativa preservada no processo.", "itens": ["Hipótese legal e razão da escolha registradas", "Documentos de habilitação e estimativa de preço juntados", "Certidões do fornecedor conferidas antes da contratação"], "telas": [{"src": "licitacao-etapas", "leg": "Do pedido ao parecer jurídico, cada etapa com responsável e prazo"}]}, {"id": "contratos", "nome": "Contratos e Empenhos", "area": "Licitações e Compras", "icone": "<path d=\"M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z\"/><path d=\"M14 2v6h6M8 13h8M8 17h5\"/>", "frase": "Contrato, empenho e liquidação tramitados e assinados na plataforma, com a certidão do fornecedor conferida em cada etapa.", "itens": ["Assinatura digital no próprio fluxo", "Empenho e liquidação só avançam com a certidão válida", "Certidão vencida bloqueia o pagamento e avisa o fornecedor", "Histórico de tudo o que foi tramitado e anexado"], "telas": [{"src": "certidoes-painel", "leg": "Certidões do fornecedor acompanhadas antes do pagamento"}, {"src": "pesquisa-fulltext", "leg": "Pesquisa por “terraplanagem”: acha a palavra dentro do PDF escaneado"}, {"src": "ocr-nota-empenho", "leg": "A nota de empenho de 2011, digitalizada, com o termo encontrado", "doc": true}]}, {"id": "ouvidoria", "nome": "Ouvidoria", "area": "Ouvidoria, LAI e e-SIC", "icone": "<path d=\"M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z\"/><path d=\"M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1\"/>", "frase": "O cidadão registra a manifestação e recebe a resposta, com tudo registrado.", "itens": ["Integrada ao Fala.br", "Encaminhada ao setor responsável", "Resposta devolvida ao cidadão"], "telas": [{"src": "ouvidoria", "leg": "Manifestação registrada com protocolo"}]}, {"id": "esic", "nome": "e-SIC", "area": "Ouvidoria, LAI e e-SIC", "icone": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 16v-4M12 8h.01\"/>", "frase": "O cidadão faz o pedido de informação pelo site ou pelo App Sua Cidade.", "itens": ["Protocolo gerado na abertura", "Aviso a cada mudança de andamento", "Resposta com anexos"], "telas": [{"src": "esic", "leg": "Pedido de informação com protocolo"}, {"src": "esic-analise", "leg": "Andamento do pedido"}]}, {"id": "lai", "nome": "Prazos da LAI", "area": "Ouvidoria, LAI e e-SIC", "icone": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 6v6l4 2\"/>", "frase": "Pedido de informação respondido no prazo da Lei de Acesso: 20 dias, prorrogáveis por mais 10.", "itens": ["Pedidos em dia, vencendo e atrasados no painel", "Histórico completo para o controle interno"], "telas": [{"src": "esic-analise", "leg": "O pedido e o prazo, no mesmo processo"}]}, {"id": "whatsapp", "nome": "WhatsApp", "area": "Omnichannel", "icone": "<path d=\"M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z\"/>", "frase": "O cidadão manda texto, foto, localização ou áudio e recebe o número do protocolo na hora.", "itens": ["API oficial do WhatsApp, sem intermediário", "Aviso a cada etapa do protocolo, da LAI e da ouvidoria", "Dado sensível só com código de confirmação"], "telas": [{"src": "omni-infrutiferas", "leg": "Chamadas infrutíferas: o cidadão roda e ninguém resolve"}, {"src": "omni-whatsapp", "leg": "No WhatsApp: identifica, recebe documentos e gera protocolo"}, {"src": "omni-processo", "leg": "A conversa já entra no processo, até a resposta"}]}, {"id": "telefone", "nome": "Telefone", "area": "Omnichannel", "icone": "<path d=\"M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z\"/>", "frase": "Atendimento por voz: o cidadão fala, a prefeitura entende e responde, sem fila de espera.", "itens": ["Reconhecimento de fala, menus curtos e pergunta livre", "Número do protocolo falado e enviado por WhatsApp ou SMS", "Atende 24 horas"], "telas": [{"src": "omni-voz", "leg": "A central entende a fala e informa o andamento"}]}, {"id": "chat-site", "nome": "Chat no site", "area": "Omnichannel", "icone": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z\"/>", "frase": "Assistente no portal com a área do cidadão: protocolos, guias, certidões e respostas num lugar só.", "itens": ["Continua a mesma conversa dos outros canais", "2ª via de IPTU e certidão negativa na própria conversa", "Login com código para dado sensível"], "telas": [{"src": "omni-portal", "leg": "No site, o atendimento já é a porta de entrada do serviço"}]}, {"id": "idiomas", "nome": "Até 20 idiomas", "area": "Omnichannel", "icone": "<path d=\"m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6\"/>", "frase": "Turista e morador estrangeiro atendidos no próprio idioma, em até 20 línguas.", "itens": ["Pergunta e resposta no idioma do cidadão", "A mesma base oficial de respostas em todas as línguas"]}, {"id": "alvara", "nome": "Alvará", "area": "Obras", "icone": "<path d=\"M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z\"/><path d=\"M14 2v6h6M9 15l2 2 4-4\"/>", "frase": "Emitido automaticamente por modelo e enviado ao sistema da Receita.", "itens": ["Solicitação com dados e documentos", "Análise no fluxo do CADOB", "Envio ao ECAC por integração"], "telas": [{"src": "alvara-construcao", "leg": "Alvará real de São Gotardo: emitido no fluxo, com QR Code e 4 assinaturas ICP-Brasil", "doc": true}, {"src": "alvaras-etapas", "leg": "216 alvarás no fluxo, cada um na sua etapa, à vista do gestor"}]}, {"id": "habitese", "nome": "Habite-se", "area": "Obras", "icone": "<path d=\"m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\"/><path d=\"M9 22V12h6v10\"/>", "frase": "Pedido de habite-se tramitado pelo fluxo do Cadastro de Obras.", "itens": ["Dados e documentos do solicitante", "Análise pelas áreas responsáveis"], "telas": [{"src": "habitese-etapas", "leg": "78 habite-se em andamento, cada um na sua etapa"}]}, {"id": "regularizacao", "nome": "Regularização", "area": "Obras", "icone": "<rect x=\"8\" y=\"2\" width=\"8\" height=\"4\" rx=\"1\"/><path d=\"M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M9 14l2 2 4-4\"/>", "frase": "Regularização de obra tramitada pelo fluxo do Cadastro de Obras.", "itens": ["Dados e documentos do solicitante", "Análise pelas áreas responsáveis"], "telas": [{"src": "regularizacao-etapas", "leg": "122 regularizações: fiscalização, análise e emissão à vista"}]}, {"id": "dossie-servidor", "nome": "Dossiê do servidor", "area": "Prontuário Eletrônico", "icone": "<path d=\"M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z\"/>", "frase": "Um prontuário por servidor, com todos os documentos funcionais indexados.", "itens": ["Admissão, férias, licenças, afastamentos e rescisão", "Busca por servidor, matrícula ou CPF"], "telas": [{"src": "rh-dossie", "leg": "Toda a vida funcional do servidor, separada por categoria"}, {"src": "prontuario-lista", "leg": "Férias, licenças e afastamentos numa só busca"}, {"src": "prontuario-ficha", "leg": "Ficha de admissão de 1998, digitalizada no dossiê", "doc": true}]}, {"id": "fluxos-rh", "nome": "Fluxos de RH", "area": "Prontuário Eletrônico", "icone": "<rect x=\"3\" y=\"3\" width=\"6\" height=\"6\" rx=\"1\"/><rect x=\"15\" y=\"15\" width=\"6\" height=\"6\" rx=\"1\"/><path d=\"M6 9v4a2 2 0 0 0 2 2h7\"/>", "frase": "Pedidos de RH abertos por formulário e aprovados no fluxo.", "itens": ["Formulários, anexos e checklists", "Aprovações registradas no processo"], "telas": [{"src": "rh-declaracao", "leg": "Pedido de declaração vira protocolo, com os anexos no dossiê"}, {"src": "fluxo-adm", "leg": "Despacho com destino, prazo e registro de quem aprovou"}]}, {"id": "historico-rh", "nome": "Histórico e auditoria", "area": "Prontuário Eletrônico", "icone": "<path d=\"M3 12a9 9 0 1 0 3-6.7L3 8\"/><path d=\"M3 3v5h5M12 7v5l3 2\"/>", "frase": "A linha do tempo do servidor, pronta para fiscalização ou requisição.", "itens": ["Histórico cronológico do dossiê", "Exportação controlada", "Registro de quem visualizou"], "telas": [{"src": "rh-auditoria", "leg": "Relatório de quem tramitou cada documento, por período"}, {"src": "prontuario-financeira", "leg": "Ficha financeira antiga: histórico em segundos", "doc": true}]}, {"id": "assessor-voz", "nome": "Assessor IA por voz", "area": "NotPaper Gestor", "icone": "<rect x=\"9\" y=\"2\" width=\"6\" height=\"12\" rx=\"3\"/><path d=\"M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8\"/>", "frase": "O gestor fala o que quer ver e o painel obedece: abrir solução, filtrar o mapa, fazer uma pergunta.", "itens": ["Botão Falar ou escuta contínua pelo nome “Assessor”", "Resposta falada e a mesma frase em legenda na tela"], "telas": [{"src": "gestor-gabinete", "leg": "Botão Falar e escuta contínua no topo do painel"}]}, {"id": "pergunte", "nome": "Pergunte e eu monto", "area": "NotPaper Gestor", "icone": "<path d=\"M3 3v18h18\"/><rect x=\"7\" y=\"12\" width=\"3\" height=\"6\"/><rect x=\"12\" y=\"8\" width=\"3\" height=\"10\"/><rect x=\"17\" y=\"5\" width=\"3\" height=\"13\"/>", "frase": "Uma pergunta vira gráfico ou relatório, e um clique leva do número ao processo e ao documento.", "itens": ["Barras, linhas e relatórios gerados na hora", "Do gráfico ao documento que originou o dado"], "telas": [{"src": "gestor-pergunte", "leg": "Pergunta sobre as verbas da Saúde, respondida em painel"}]}, {"id": "mapa-cidade", "nome": "Mapa da cidade", "area": "NotPaper Gestor", "icone": "<path d=\"M9 3 3 6v15l6-3 6 3 6-3V3l-6 3z\"/><path d=\"M9 3v15M15 6v15\"/>", "frase": "Cada demanda tem lugar no mapa: o que está atrasado, no prazo e encerrado, bairro a bairro, ao lado das escolas, postos de saúde e praças.", "itens": ["Toque num ponto para ver o protocolo", "Equipamentos públicos no mesmo mapa", "Funciona sem internet; com internet, mostra as ruas"], "mapa": true}, {"id": "despacho-fluxo", "nome": "Despacho que vira fluxo", "area": "NotPaper Gestor", "icone": "<path d=\"m22 2-7 20-4-9-9-4z\"/><path d=\"M22 2 11 13\"/>", "frase": "O despacho do prefeito ou do secretário vira fluxo com responsável e prazo, acompanhado até o fim.", "itens": ["Prefeito despacha para qualquer secretaria", "Só quem emitiu faz a conferência final"], "telas": [{"src": "gestor-despachos", "leg": "Cada despacho é um cartão com prazo, do emitido ao concluído"}]}, {"id": "poda", "nome": "Poda de árvores", "area": "App Sua Cidade", "icone": "<path d=\"M12 22v-7M8 15h8l-4-13z\"/>", "frase": "O cidadão pede a poda direto pelo aplicativo.", "itens": ["Pedido feito no celular", "Alertas em tempo real do andamento"], "telas": [{"src": "app-novo-chamado", "leg": "Pedido aberto pelo app, com foto do local", "cel": true}, {"src": "app-notificacao", "leg": "Protocolo recebido na hora", "cel": true}]}, {"id": "buracos", "nome": "Conserto de buracos", "area": "App Sua Cidade", "icone": "<path d=\"M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z\"/><path d=\"M12 9v4M12 17h.01\"/>", "frase": "O cidadão avisa do buraco na rua pelo aplicativo.", "itens": ["Pedido feito no celular", "Alertas em tempo real do andamento"], "telas": [{"src": "app-novo-chamado", "leg": "Pedido aberto pelo app, com foto e endereço", "cel": true}, {"src": "app-solicitacoes", "leg": "Acompanhamento pelo celular", "cel": true}]}, {"id": "turismo", "nome": "Pontos turísticos", "area": "App Sua Cidade", "icone": "<path d=\"M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z\"/><circle cx=\"12\" cy=\"10\" r=\"3\"/>", "frase": "Mostra a cidade para moradores e visitantes.", "itens": ["Lugares para conhecer", "Serviços públicos da região"]}, {"id": "social", "nome": "Comunicação Social", "area": "App Sua Cidade", "icone": "<path d=\"M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2M18 14h-8M15 18h-5M10 6h8v4h-8z\"/>", "frase": "A prefeitura publica atos e ações em tempo real, sem intermediários.", "itens": ["Notícias da gestão no app", "Consultas públicas abertas à população"], "telas": [{"src": "app-comunicacao", "leg": "Notícias e eventos da prefeitura no app", "cel": true}, {"src": "app-menu2", "leg": "Notificações e feriados no mesmo menu", "cel": true}]}, {"id": "feriados", "nome": "Feriados e eventos", "area": "App Sua Cidade", "icone": "<rect x=\"3\" y=\"4\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M16 2v4M8 2v4M3 10h18\"/>", "frase": "A agenda da cidade no celular de quem mora nela.", "itens": ["Feriados do município", "Eventos da comunidade"], "telas": [{"src": "feriados", "leg": "Cadastro de feriados e eventos"}]}, {"id": "pdf-unico", "nome": "PDF único", "area": "Documentos", "icone": "<path d=\"M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z\"/><path d=\"M14 2v6h6M16 13H8M16 17H8\"/>", "frase": "Junta todos os anexos do processo num PDF só.", "itens": ["Ordem cronológica", "Pesquisável e auditável"]}, {"id": "protocolo", "nome": "Protocolo PDF", "area": "Documentos", "icone": "<path d=\"M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5v15zM20 17v5H6.5a2.5 2.5 0 0 1 0-5\"/>", "frase": "Monta o dossiê completo do processo, do começo ao fim.", "itens": ["Páginas numeradas", "Anexos em ordem e despachos incluídos"], "telas": [{"src": "protocolo", "leg": "Protocolo numerado na hora, com despacho e destino"}]}, {"id": "anexos-zip", "nome": "Anexos compactados", "area": "Documentos", "icone": "<rect x=\"2\" y=\"3\" width=\"20\" height=\"5\" rx=\"1\"/><path d=\"M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4\"/>", "frase": "Baixa todos os anexos do processo num arquivo ZIP.", "itens": ["Um download só", "Menos espaço e transferência"]}];
+  // menu lateral do inicio: outras funcionalidades da plataforma, cada uma com a sua tela de detalhe
+  var EXTRAS = [{"id": "ia-integrada", "nome": "IA Integrada", "area": "Inteligência artificial", "gancho": "Pergunta, resume, redige e atende", "icone": "<path d=\"M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z\"/><path d=\"M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z\"/><path d=\"M5 2l.6 1.4L7 4l-1.4.6L5 6l-.6-1.4L3 4l1.4-.6z\"/>", "frase": "A inteligência artificial trabalha dentro da plataforma, só com os dados da prefeitura e sempre mostrando a fonte.", "itens": ["Pergunte e eu monto: a pergunta vira painel, com a origem de cada número", "Redação de ofícios, memorandos, pareceres e despachos a partir do processo", "Resumo de documentos longos e pesquisa com OCR em todo o acervo", "Assessor por voz para o gestor e atendimento no WhatsApp, telefone e site", "O servidor revisa e decide: a IA apoia, não assina"], "filhos": ["pergunte", "assessor-voz", "redacao-ia", "pesquisa", "omnichannel"], "argumento": "Produtividade com controle: a IA responde só com a base oficial, cita o documento de origem e tudo fica na trilha de auditoria.", "telas": [{"src": "gestor-pergunte", "leg": "Pergunta em linguagem natural, respondida em painel"}, {"src": "gestor-gabinete", "leg": "Assessor IA por voz no painel do gabinete"}]}, {"id": "certidoes", "nome": "Certidões de Fornecedores", "area": "Robô e IA", "gancho": "Conferidas na licitação, no empenho e na liquidação", "icone": "<path d=\"M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z\"/><path d=\"m9 12 2 2 4-4\"/>", "frase": "Um robô emite e reemite as certidões de cada fornecedor antes de vencer, e o fluxo confere a validade na habilitação, no empenho e na liquidação.", "itens": ["Perfil por CNPJ ou CPF: Federal, FGTS, Trabalhista, Estadual, Municipal e Falência", "Reemissão automática antes do vencimento, com aviso ao responsável", "Licitação, empenho e liquidação só avançam com a certidão válida", "PDF unificado com capa e índice juntado ao processo"], "argumento": "Nenhum pagamento sai para fornecedor irregular, e cada consulta fica registrada para o controle interno e o Tribunal de Contas.", "telas": [{"src": "certidoes-painel", "leg": "Painel: válidas, vencendo, vencidas e positivas"}, {"src": "certidoes-perfil", "leg": "Perfil do fornecedor com as certidões exigidas"}, {"src": "certidoes-historico", "leg": "Histórico e PDF unificado para o processo"}, {"src": "certidoes-tipos", "leg": "Catálogo de certidões: órgão, validade e emissão"}]}, {"id": "ged-validade", "nome": "GED com Validade Jurídica", "area": "Decreto 10.278/2020", "gancho": "Digitalizou, vale como original. E a IA lê até manuscrito", "icone": "<path d=\"M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z\"/><path d=\"M14 2v6h6\"/><path d=\"m9 15 2 2 4-4\"/>", "frase": "Digitalizou no padrão do Decreto 10.278/2020: vale como o original. E a IA lê até o manuscrito.", "itens": ["Vale como o original: Decreto 10.278/2020 e assinatura ICP-Brasil", "OCR com IA lê impresso e manuscrito e corrige o que o olho não pega", "Mapas e plantas em partes viram uma imagem única", "Tudo pesquisável, com metadados e guarda no repositório central"], "argumento": "O papel sai do armário com segurança jurídica: o acervo vira prova digital, e o físico segue o destino definido na tabela de temporalidade.", "videos": [{"src": "ged-1", "tit": "Impresso e manuscrito", "leg": "A IA lê o documento antigo, separa o impresso do manuscrito e corrige o que o olho não pega."}, {"src": "ged-ocr-ia", "tit": "OCR em lote com IA", "leg": "Lotes inteiros viram PDF pesquisável sozinhos, com a confiança de cada palavra."}, {"src": "ged-concatenar", "tit": "Montagem de mapas", "leg": "Mapa e planta em partes viram uma imagem única, em alta definição."}, {"src": "ged-escrita", "tit": "Manuscrito vira texto", "leg": "Requerimento escrito à mão vira texto pesquisável em segundos."}]}, {"id": "assinatura-icp", "nome": "Assinatura Digital ICP-Brasil", "area": "Lei 14.063/2020 e Lei 14.133/2021", "gancho": "Assinatura qualificada dentro do processo", "icone": "<path d=\"M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z\"/><path d=\"M3 22h18\"/>", "frase": "Assinatura qualificada com certificado ICP-Brasil feita na própria plataforma, presa ao documento e ao processo.", "itens": ["Certificado A1, A3, token, cartão ou nuvem", "Hash, data e hora, versão e QR Code de validação", "Assinatura em lote e de signatários externos"], "argumento": "Atende à Lei 14.063/2020 nos atos de maior peso e à preferência da Lei 14.133/2021 por atos digitais. Sem imprimir, assinar e escanear.", "telas": [{"src": "assinatura-perdizes", "leg": "Assinaturas em escala: em assinatura, assinados e para reelaborar"}, {"src": "assinatura-sg", "leg": "Quem assina, quem pediu e quando, tudo registrado"}]}, {"id": "temporalidade", "nome": "Tabela de Temporalidade", "area": "Gestão documental", "gancho": "Bibliotecária e arquivista incluídas no contrato", "icone": "<rect x=\"2\" y=\"3\" width=\"20\" height=\"5\" rx=\"1\"/><path d=\"M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8\"/><path d=\"M12 12v4l2 1\"/>", "frase": "Bibliotecária e arquivista apoiam a prefeitura a montar e aplicar o plano de classificação e a tabela de temporalidade.", "itens": ["Classificação do acervo por função e atividade", "Prazos de guarda e destinação de cada tipo de documento", "Regras aplicadas no sistema: o prazo vence e o fluxo avisa", "Apoio incluído no contrato padrão"], "argumento": "A Lei 8.159/1991 cobra gestão documental. Com a tabela aplicada, a prefeitura sabe o que guardar, o que eliminar e quando, e libera espaço sem risco.", "telas": [{"src": "temporalidade-fases", "leg": "As fases do arquivo: corrente, intermediária e destinação final"}]}, {"id": "protocolo", "nome": "Protocolo Eletrônico", "area": "Processos", "gancho": "Todo pedido vira processo com número e prazo", "icone": "<path d=\"M22 12h-6l-2 3h-4l-2-3H2\"/><path d=\"M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z\"/>", "frase": "Cada pedido, interno ou do cidadão, vira processo com número, prazo e responsável desde o primeiro minuto.", "itens": ["Formulário e anexos obrigatórios por tipo de serviço", "Encaminhamento automático ao setor responsável", "Diligência, retorno ao interessado e PDF cronológico protocolado"], "argumento": "Acaba o “cadê o processo?”: qualquer servidor vê onde ele está, com quem e há quanto tempo.", "telas": [{"src": "protocolo", "leg": "Protocolo numerado na hora, com despacho e destino"}]}, {"id": "carta-servicos", "nome": "Carta de Serviços", "area": "Cidadão", "gancho": "Os serviços da prefeitura num catálogo só", "icone": "<path d=\"M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z\"/><path d=\"M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z\"/>", "frase": "Os serviços da prefeitura organizados num catálogo, com documentos, prazos e pedido on-line.", "itens": ["Requisitos, documentos e prazo de cada serviço", "Pedido pelo site ou pelo App Sua Cidade", "Acompanhamento pelo número do protocolo"], "argumento": "Apoia o cumprimento da Lei 13.460/2017, que pede a Carta de Serviços ao Usuário, e tira gente da fila do balcão.", "telas": [{"src": "carta-servicos", "leg": "Serviço cadastrado na Carta"}, {"src": "app-home", "leg": "A Carta no App Sua Cidade", "cel": true}]}, {"id": "licenciamento", "nome": "Licenciamento Ambiental", "area": "Meio ambiente", "gancho": "Da licença à condicionante, sem perder prazo", "icone": "<path d=\"M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10z\"/><path d=\"M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12\"/>", "frase": "Do requerimento à emissão da licença, com análise, vistoria e condicionantes no mesmo processo.", "itens": ["Formulário por tipo de licença, atividade, porte e potencial poluidor", "Pareceres, vistorias e diligências no mesmo fluxo", "Condicionantes, renovações e prazos sob controle"], "argumento": "O histórico completo fica pronto para o Ministério Público, o Tribunal de Contas ou o órgão estadual que pedir."}, {"id": "oficio", "nome": "Ofício Eletrônico", "area": "Comunicação", "gancho": "Comunicação oficial externa com rastreio", "icone": "<path d=\"m22 2-7 20-4-9-9-4z\"/><path d=\"M22 2 11 13\"/>", "frase": "Ofícios a outros órgãos e empresas com modelo, aprovação, assinatura e rastreio do envio.", "itens": ["Modelos institucionais e numeração automática", "Aprovação e assinatura antes do envio", "Registro de envio, leitura e resposta"], "argumento": "Sem impressão, sem correio e com registro de que a comunicação chegou.", "telas": [{"src": "oficio-fluxo", "leg": "Ofício com abertura, aprovação e envio registrados"}, {"src": "circular", "leg": "Circular numerada e despachada para os setores"}, {"src": "memorando", "leg": "Comunicação interna com número, prazo e trâmite"}]}, {"id": "atos-oficiais", "nome": "Atos Oficiais", "area": "Gabinete e jurídico", "gancho": "Decretos, portarias e pareceres assinados no fluxo", "icone": "<path d=\"m14 13-7.5 7.5a2.12 2.12 0 0 1-3-3L11 10\"/><path d=\"m16 16 6-6M8 8l6-6M9 7l8 8M21 11l-8-8\"/>", "frase": "Decretos, portarias, pareceres e contratos redigidos, numerados, assinados e arquivados no fluxo.", "itens": ["Modelos com campos preenchidos pelos dados do processo", "Revisão, aprovação e coleta de assinaturas", "Numeração, versão e arquivo final no acervo"], "argumento": "O gabinete para de caçar assinatura de sala em sala e a numeração dos atos fica sob controle.", "telas": [{"src": "parecer", "leg": "Parecer criado, editado e salvo no fluxo"}]}, {"id": "redacao-ia", "nome": "Redação com IA", "area": "Inteligência artificial", "gancho": "Rascunho de ofício e parecer na hora", "icone": "<path d=\"M12 3l1.9 5.8L20 10l-6.1 1.2L12 17l-1.9-5.8L4 10l6.1-1.2z\"/><path d=\"M19 17l.8 2.2L22 20l-2.2.8L19 23l-.8-2.2L16 20l2.2-.8z\"/>", "frase": "A IA sugere o texto de memorandos, ofícios, pareceres e despachos a partir do contexto do processo.", "itens": ["Sugestão a partir dos modelos e do processo", "Resumo de documentos longos", "O servidor revisa e decide: a IA apoia, não assina"], "argumento": "Produtividade com controle: o texto final é sempre do servidor, e o histórico fica registrado.", "telas": [{"src": "ia-assistente", "leg": "Assistente de IA no sistema: corrige, simplifica e redige em linguagem oficial"}]}, {"id": "pesquisa", "nome": "Pesquisa Full Text", "area": "Busca", "gancho": "Ache qualquer palavra, até no papel digitalizado", "icone": "<circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.35-4.35M8 11h6\"/>", "frase": "O OCR transforma a imagem em texto: qualquer palavra do acervo vira resultado de busca.", "itens": ["Busca por palavra, número, interessado ou data", "Filtros por setor, status e tipo de documento", "Só aparece o que o perfil do usuário pode ver"], "argumento": "O documento que levava uma tarde no arquivo físico aparece na tela.", "videos": [{"src": "ged-ocr-ia", "tit": "OCR em lote com IA", "leg": "Lotes inteiros viram PDF pesquisável sozinhos, com a confiança de cada palavra."}, {"src": "ged-escrita", "tit": "Manuscrito vira texto", "leg": "Requerimento escrito à mão vira texto pesquisável em segundos."}]}, {"id": "workflow", "nome": "Workflow BPMN 2.0", "area": "Automação", "gancho": "O processo desenhado vira processo executado", "icone": "<circle cx=\"5\" cy=\"12\" r=\"2\"/><rect x=\"9\" y=\"9\" width=\"6\" height=\"6\" rx=\"1\"/><path d=\"M19 9l3 3-3 3-3-3z\"/><path d=\"M7 12h2M15 12h1\"/>", "frase": "Os fluxos da prefeitura desenhados na tela, no padrão BPMN 2.0, e executados pela própria plataforma.", "itens": ["Etapas, decisões, prazos e responsáveis", "Alertas de atraso e filas por setor", "Ajustes do dia a dia sem depender de programação"], "argumento": "O processo deixa de depender da memória de quem faz e passa a seguir a regra definida pela gestão.", "telas": [{"src": "workflow-licitacao", "leg": "Fluxo real da licitação em Brumadinho, desenhado em BPMN 2.0"}, {"src": "fluxo-adm", "leg": "Fluxo administrativo"}, {"src": "fluxo-campos", "leg": "Campos próprios por processo"}, {"src": "tags", "leg": "Tags para classificar e achar"}, {"src": "licitacao-etapas", "leg": "Etapas reais da licitação, com o que está fora do prazo"}]}, {"id": "mesa", "nome": "Mesa do Servidor", "area": "Dia a dia", "gancho": "Tudo o que é seu de fazer, numa tela", "icone": "<rect x=\"2\" y=\"3\" width=\"20\" height=\"14\" rx=\"2\"/><path d=\"M8 21h8M12 17v4M6 8h5M6 11h8\"/>", "frase": "A tela inicial mostra o que o servidor precisa executar, assinar, responder ou acompanhar.", "itens": ["Caixas de trabalho, acompanhamento e finalizados", "Alertas de prazo próximo ou vencido", "Aviso de assinatura pendente e de devolução"], "argumento": "Menos e-mail e planilha paralela: o trabalho chega organizado por prioridade e prazo.", "telas": [{"src": "mesa", "leg": "Minhas solicitações, tarefas pendentes e agenda"}]}, {"id": "agendamento", "nome": "Agendamento", "area": "Cidadão", "gancho": "Hora marcada, sem fila no balcão", "icone": "<rect x=\"3\" y=\"4\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M16 2v4M8 2v4M3 10h18M12 14v3l2 1\"/>", "frase": "O cidadão escolhe o horário do atendimento pelo celular e a secretaria organiza a agenda.", "itens": ["Agendas por secretaria e por serviço", "Horários disponíveis na tela", "Integrado ao App Sua Cidade"], "argumento": "Menos fila, menos espera e uma recepção que sabe quem vem e quando.", "telas": [{"src": "app-agenda-paciente", "leg": "Escolhe a especialidade e o paciente", "cel": true}, {"src": "app-agenda-unidades", "leg": "Vê as unidades mais próximas", "cel": true}, {"src": "app-agenda-horarios", "leg": "Escolhe o horário livre no calendário", "cel": true}]}, {"id": "empregos", "nome": "Bolsa de Empregos", "area": "Desenvolvimento", "gancho": "Vagas da cidade e currículos num só lugar", "icone": "<rect x=\"2\" y=\"7\" width=\"20\" height=\"14\" rx=\"2\"/><path d=\"M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16\"/>", "frase": "Empresas divulgam vagas e trabalhadores cadastram o currículo no app da cidade.", "itens": ["Vagas publicadas no App Sua Cidade", "Currículo cadastrado pelo celular", "Aproxima as empresas da mão de obra local"], "argumento": "A política de emprego ganha vitrine própria, sem depender de mural ou de rede social."}, {"id": "marketplace", "nome": "Marketplace Local", "area": "Economia local", "gancho": "O comércio da cidade no celular do morador", "icone": "<path d=\"M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z\"/><path d=\"M3 6h18M16 10a4 4 0 0 1-8 0\"/>", "frase": "Os estabelecimentos do município numa vitrine dentro do app, com produtos e serviços.", "itens": ["Base inicial com os comércios da cidade (integração Google)", "O dono assume a página e publica ofertas", "Regras de divulgação definidas pela prefeitura"], "argumento": "Fomenta a economia local e dá ao morador um motivo para abrir o app todos os dias.", "telas": [{"src": "app-marketplace", "leg": "Comércio local dentro do app", "cel": true}, {"src": "app-marketplace-lista", "leg": "Comércio e serviços da cidade, por categoria", "cel": true}, {"src": "app-marketplace-perfil", "leg": "Perfil do negócio: fotos, telefone, horários e endereço", "cel": true}]}, {"id": "botao-seguranca", "nome": "Botão de Segurança", "area": "Segurança", "gancho": "Alerta com localização para as forças de segurança", "icone": "<path d=\"M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z\"/><path d=\"M12 8v4M12 16h.01\"/>", "frase": "Em situação de risco, o cidadão envia um alerta silencioso com seus dados e sua localização.", "itens": ["Alerta disparado pelo App Sua Cidade", "Localização enviada às forças de segurança", "Ativado conforme a política do município"], "argumento": "Pode apoiar programas de proteção, como a rede de enfrentamento à violência doméstica."}, {"id": "integracoes", "nome": "Integrações e APIs", "area": "Tecnologia", "gancho": "Conversa com o ERP e os sistemas da prefeitura", "icone": "<path d=\"M16 18l6-6-6-6M8 6l-6 6 6 6\"/>", "frase": "APIs e webservices documentados para trocar dados com o ERP, os cadastros e outros sistemas.", "itens": ["O ERP segue no financeiro; o notPaper cuida do documento e do fluxo", "Integração com o e-CAC no Cadastro de Obras", "Exportação completa: o acervo é da prefeitura"], "argumento": "Sem ilha de informação e sem ficar refém de fornecedor: documentos, metadados e históricos saem em formatos usuais."}, {"id": "seguranca-lgpd", "nome": "Segurança e LGPD", "area": "Governança", "gancho": "Quem viu, quem mexeu, quem assinou", "icone": "<rect x=\"3\" y=\"11\" width=\"18\" height=\"11\" rx=\"2\"/><path d=\"M7 11V7a5 5 0 0 1 10 0v4\"/>", "frase": "Cada acesso, alteração, assinatura e download fica registrado, com permissão por perfil.", "itens": ["Acesso por perfil, setor e nível de sigilo", "Logs consultáveis e trilha exportável", "HTTPS, backup e ambiente de homologação"], "argumento": "O controle interno e o Tribunal de Contas recebem evidência, não depoimento.", "telas": [{"src": "rh-auditoria", "leg": "Rastreabilidade: o que cada usuário e setor tramitou"}, {"src": "rh-dossie", "leg": "Dados sensíveis só para perfis autorizados"}]}];
+  var $ = function(s){ return document.querySelector(s); };
+  var SETA = '<svg class="ico" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>';
+  var porId = {};
+  AREAS.concat(PROCESSOS, EXTRAS).forEach(function(x){ porId[x.id] = x; });
+  EXTRAS.forEach(function(x){ x.extra = true; });
+  AREAS.concat(PROCESSOS).forEach(function(x){ (x.filhos || []).forEach(function(f){ console.assert(porId[f], 'filho inexistente: ' + f); porId[f].pai = x.id; }); });
+
+  // monta a molecula: frentes espalhadas por igual numa orbita achatada (cabe no tablet em pe), a primeira no topo
+  // RX/RY = orbita; RN/RA = raios do nucleo e do atomo; OV = quanto o fio entra embaixo deles (vmin, iguais ao CSS)
+  var RX = 35, RY = 30, RN = 8.5, RA = 7.5, OV = 1;
+  $('#hub').insertAdjacentHTML('beforeend', AREAS.map(function(f, k){
+    var t = (-90 + k * 360 / AREAS.length) * Math.PI / 180, x = RX * Math.cos(t), y = RY * Math.sin(t);
+    var a = Math.atan2(y, x) * 180 / Math.PI, l = Math.hypot(x, y);
+    var v = l - RA + OV - (RN - OV); // trecho do fio entre as bordas, que e o que estica
+    // escala do fio para a ponta acompanhar o atomo quando ele sai s*l do lugar
+    var esc = function(s){ return (1 + s * l / v).toFixed(3); };
+    // tempos diferentes por atomo para nenhum balancar junto com o vizinho
+    return '<div class="braco" style="--a:' + a.toFixed(1) + 'deg;--ra:' + (-a).toFixed(1) + 'deg;--l:' + l.toFixed(1) + 'vmin;' +
+      '--r0:' + (RN - OV) + 'vmin;--v:' + v.toFixed(1) + 'vmin;--k1:' + esc(.08) + ';--k2:' + esc(-.03) + ';--k3:' + esc(.015) + ';' +
+      '--ds:' + (12 + k * 1.1) + 's;--de:' + (6.5 + (k % 3) * .9) + 's;--dl:-' + (k * 1.7) + 's">' +
+      '<svg class="fio" viewBox="0 -10 100 20" preserveAspectRatio="none"><path/></svg>' +
+      '<div class="no"><button class="atomo vidro" data-item="' + f.id + '">' +
+      '<svg class="ico" viewBox="0 0 24 24">' + f.icone + '</svg><b>' + f.nome + '</b><small>' + f.area + '</small></button></div></div>';
+  }).join(''));
+  // lista duas vezes: quando a rolagem passa da primeira copia, volta meia altura sem salto visivel
+  var cartao = function(x){ return '<button class="func vidro" data-item="' + x.id + '"><svg class="ico" viewBox="0 0 24 24">' + x.icone + '</svg>' +
+    '<span><b>' + x.nome + '</b><small>' + x.gancho + '</small></span><svg class="ico seta-p" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>'; };
+  var menu = $('#menu');
+  menu.innerHTML = EXTRAS.map(cartao).join('') + '<div aria-hidden="true">' + EXTRAS.map(cartao).join('') + '</div>';
+  menu.lastChild.style.marginTop = '1.4vmin';
+  menu.lastChild.querySelectorAll('.func').forEach(function(f, k){ if (k) f.style.marginTop = '1.4vmin'; f.tabIndex = -1; });
+  // desce sozinho no inicio; dedo na lista pausa por 5 s. Modo leve e movimento reduzido: so rola com o dedo
+  var menuPos = 0, menuAte = 0, menuAntes = 0;
+  ['pointerdown', 'wheel', 'touchstart'].forEach(function(ev){ menu.addEventListener(ev, function(){ menuAte = performance.now() + 5000; }, {passive: true}); });
+  function rolaMenu(now){
+    var dt = Math.min(now - menuAntes, 100); menuAntes = now;
+    if (telaAtual === 'home' && !lite && !suave && now > menuAte && !document.hidden) {
+      var meio = menu.lastChild.offsetTop;
+      if (Math.abs(menu.scrollTop - menuPos) > 2) menuPos = menu.scrollTop; // o dedo mexeu: continua de onde parou
+      menuPos += dt * Math.min(innerWidth, innerHeight) / 100 * .0022; // 2,2 vmin por segundo
+      if (menuPos >= meio) menuPos -= meio;
+      menu.scrollTop = menuPos;
+    } else if (menu.lastChild && menu.scrollTop >= menu.lastChild.offsetTop) menu.scrollTop -= menu.lastChild.offsetTop;
+    requestAnimationFrame(rolaMenu);
+  }
+  requestAnimationFrame(rolaMenu);
+
+  // v4: esteira de telas reais da vitrine. Cada fila vai duas vezes (anda -50% e recomeca sem salto).
+  // Tela que nao existir na pasta some sozinha; prints novos dos sistemas entram so acrescentando o nome aqui
+  var ESTEIRA = [
+    ['gestor-gabinete', 'mesa', 'protocolo', 'certidoes-painel', 'esic', 'fluxo-campos', 'gestor-licitacoes', 'memorando'],
+    ['gestor-pergunte', 'parecer', 'certidoes-perfil', 'carta-servicos', 'gestor-despachos', 'ouvidoria', 'fluxo-adm', 'circular']
+  ];
+  ['#fila1', '#fila2'].forEach(function(sel, k){
+    var html = ESTEIRA[k].map(function(n){ return '<img src="telas/' + n + '.jpg" alt="" onerror="this.remove()">'; }).join('');
+    $(sel).innerHTML = html + html;
+  });
+
+  // vitrine (mesma logica do totem original)
+  var slides = [].slice.call(document.querySelectorAll('#attract .slide'));
+  var fill = $('#fill'), dotsEl = $('#dots'), i = 0, t0 = 0, dur = 0, raf = null;
+  slides.forEach(function(){ dotsEl.appendChild(document.createElement('i')); });
+  var dots = [].slice.call(dotsEl.children);
+
+  function show(n){
+    i = (n + slides.length) % slides.length;
+    slides.forEach(function(s, k){ s.classList.toggle('on', k === i); });
+    dots.forEach(function(d, k){ d.classList.toggle('on', k === i); });
+    document.body.classList.toggle('onlight', slides[i].dataset.light === '1');
+    document.body.classList.toggle('nomark', slides[i].dataset.nomark === '1');
+    dur = parseInt(slides[i].dataset.ms || '7000', 10);
+    t0 = performance.now();
+  }
+  function tick(now){
+    var p = (now - t0) / dur;
+    if (p >= 1) show(i + 1);
+    else fill.style.transform = 'scaleX(' + p.toFixed(4) + ')';
+    raf = requestAnimationFrame(tick);
+  }
+
+  // navegacao entre telas
+  var telas = [].slice.call(document.querySelectorAll('.screen'));
+  var telaAtual = null, aberto = null;
+
+  function go(nome){
+    var antes = telaAtual;
+    // inicio <-> item: fade lento acompanhando o zoom; as demais trocas ficam no --t padrao
+    var comZoom = (nome === 'detail' && antes === 'home') || (nome === 'home' && antes !== 'attract');
+    document.body.style.setProperty('--t', comZoom ? TRANSICAO + 'ms' : '');
+    telaAtual = nome;
+    document.body.dataset.screen = nome;
+    var vAberto = document.querySelector('#detail video');
+    if (vAberto && nome !== 'detail') vAberto.pause();
+    telas.forEach(function(s){ s.classList.toggle('on', s.id === nome); });
+    cancelAnimationFrame(raf);
+    if (nome === 'attract') { recolher(); show(0); raf = requestAnimationFrame(tick); return; }
+    document.body.classList.remove('onlight', 'nomark');
+    // voltando de um item: afasta a camera a partir dele, sem repetir a entrada escalonada;
+    // se o item e um atomo, a luz volta pelo fio ate o nucleo e a camera vem junto com ela
+    if (nome === 'home') apagar(); // nenhuma celula fica acesa no inicio; a volta reacende a sua so ate a luz sair
+    if (nome === 'home' && antes !== 'attract') {
+      var alvo = null; // a luz volta pelo atomo da area do item (ou pelo card de atalho)
+      for (var it = antes === 'detail' && aberto; it && !alvo; it = porId[it.pai]) alvo = $('#home [data-item="' + it.id + '"]');
+      if (alvo && alvo.closest('#menu')) alvo = $('#menu'); // item do menu lateral: a camera afasta do menu, nao do cartao (que ja rolou)
+      if (ramo && alvo && !ramo.braco.contains(alvo)) recolher();
+      return alvo && alvo.classList.contains('atomo') ? volta(alvo) : zoom(alvo || $('.nucleo'), false);
+    }
+    var main = $('#' + nome + ' main');
+    main.classList.remove('in'); void main.offsetWidth; main.classList.add('in'); // reinicia a animacao de entrada
+  }
+
+  // camera do inicio: transform-origin 0 0 e "translate(p) scale(s) translate(-p)" = escala com eixo no ponto p.
+  // Na volta o p vai do item ate o nucleo enquanto a escala cai, entao o eixo desliza para o nucleo.
+  function escala(p, s){ return 'translate(' + p[0] + 'px,' + p[1] + 'px) scale(' + s + ') translate(' + -p[0] + 'px,' + -p[1] + 'px)'; }
+  var MERGULHO = {duration: TRANSICAO + 100, easing: 'cubic-bezier(.45,0,.55,1)'}; // a entrada dura mais que o fade, para o inicio sumir antes de voltar ao tamanho normal
+  var AFASTA = {duration: TRANSICAO + 300, easing: 'cubic-bezier(.4,0,.2,1)'};
+  // volta com luz: a camera fica parada na celula acesa durante SEGURA do tempo (o inicio ja aparecendo), depois
+  // a luz parte e a camera afasta com eixo nela; os dois usam estes mesmos quadros, por isso andam juntos
+  var VOLTA = 2800, SEGURA = .28, CURVA_VOLTA = 'cubic-bezier(.45,0,.4,1)';
+  var camera = null;
+  function zoom(el, entrando, comLuz){
+    if (lite || suave) return; // camera aproximando e o movimento que mais incomoda
+    if (camera) camera.cancel(); // toque rapido no Inicio: mede sem o zoom anterior pela metade
+    var main = $('#home main'), m = main.getBoundingClientRect();
+    var centro = function(e){ var r = e.getBoundingClientRect(); return [r.left + r.width / 2 - m.left, r.top + r.height / 2 - m.top]; };
+    var p = centro(el), perto = escala(p, ZOOM), longe = escala(centro($('.nucleo')), 1);
+    camera = entrando ? main.animate([{transform: escala(p, 1)}, {transform: perto}], MERGULHO)
+      : comLuz ? main.animate([{transform: perto}, {transform: perto, offset: SEGURA, easing: CURVA_VOLTA}, {transform: longe}], VOLTA)
+      : main.animate([{transform: perto}, {transform: longe}], AFASTA);
+  }
+
+  // celula acesa: animacoes do brilho no atomo (--lx/--ly/--lr e --dreno: 0 = acesa, 1.2 = cinza); ficam presas no fim ate apagar()
+  var acesa = [];
+  function apagar(){ acesa.forEach(function(a){ a.cancel(); }); acesa = []; }
+
+  // luz: risco claro que corre por dentro do fio; fica por cima do atomo para ser o eixo do zoom.
+  // Posicoes em px no eixo do braco: borda do nucleo e centro atual do atomo (que pode estar esticado).
+  function luzNoFio(atomo){
+    var braco = atomo.closest('.braco'), cs = getComputedStyle(braco), vmin = Math.min(innerWidth, innerHeight) / 100;
+    var el = braco.appendChild(document.createElement('i'));
+    el.className = 'luz';
+    var brilho = el.appendChild(document.createElement('i')); // camada que estica
+    return {el: el, brilho: brilho, vmin: vmin, nucleo: parseFloat(cs.getPropertyValue('--r0')) * vmin, a: parseFloat(cs.getPropertyValue('--a')) * Math.PI / 180,
+      atomo: parseFloat(cs.getPropertyValue('--l')) * vmin + new DOMMatrix(getComputedStyle(braco.querySelector('.no')).transform).e};
+  }
+  var naLinha = function(px){ return 'translateX(' + px + 'px)'; }; // a luz no eixo do braco
+  var ESTICA = 'scale(1.6, .92)'; // a luz no meio do fio, onde corre mais (oval, nao achatada); nas pontas ela e redonda
+  var CHEIO = {opacity: 1, transform: 'scale(1.3)'}, FRACO = {opacity: .12, transform: 'scale(.88)'};
+  // flash do nucleo: parte do brilho atual (sem salto), sobe ate CHEIO em `pico` e desce ate FRACO;
+  // no fim, o pulso do CSS recomeca do 0% (que e FRACO), entao nao pisca nem reinicia no meio
+  function brilhoNucleo(pico, ms){
+    var h = $('.halo'), agora = getComputedStyle(h);
+    h.animate([{opacity: agora.opacity, transform: agora.transform}, Object.assign({offset: pico}, CHEIO), FRACO],
+      {duration: ms, easing: 'ease-in-out'}).onfinish = function(){
+      h.style.animation = 'none'; void h.offsetWidth; h.style.animation = ''; // reinicia o pulso do CSS no 0% (FRACO)
+    };
+  }
+
+  // brilho da celula para a luz a d px do centro dela (no fio): circulo centrado na luz, com raio que cresce
+  // enquanto ela entra (cobre a celula inteira quando ela chega ao centro) e some quando ela passa a borda do halo.
+  // Tudo e linear em d, entao com os mesmos quadros e curva da luz o brilho anda exatamente com ela.
+  var SUAVE_BRILHO = 2.5; // vmin, a borda suave da mascara no CSS
+  function brilhoNaLuz(atomo, luz){
+    var meia = parseFloat(getComputedStyle(atomo, '::after').width) / 2, cheio = meia + SUAVE_BRILHO * luz.vmin;
+    var ca = Math.cos(luz.a), sa = Math.sin(luz.a);
+    return function(d){
+      return {'--lx': meia - d * ca + 'px', '--ly': meia - d * sa + 'px', '--lr': cheio * (1 - d / meia) + 'px', '--dreno': 1.2 * d / meia};
+    };
+  }
+
+  // toque num atomo: o brilho deixa o nucleo, corre pelo fio e acende o atomo; entao a camera mergulha com eixo na luz
+  var PULSO = 700, SUAVE = 'cubic-bezier(.45,0,.55,1)', pulsoDesde = -1e9; // ms da luz no fio; sai e chega devagar
+  function energia(atomo){
+    if (lite) return porId[atomo.dataset.item].filhos ? ramificar(atomo) : abrir(atomo.dataset.item);
+    var luz = luzNoFio(atomo), viagem = {duration: PULSO, easing: SUAVE, fill: 'forwards'}, brilho = brilhoNaLuz(atomo, luz);
+    pulsoDesde = performance.now();
+    if (!atomo.classList.contains('filho')) brilhoNucleo(.15, PULSO);
+    apagar();
+    acesa = [atomo.animate([brilho(luz.atomo - luz.nucleo), brilho(0)], viagem)]; // a celula irradia da luz enquanto ela entra
+    luz.brilho.animate([{transform: 'scale(1)'}, {transform: ESTICA, offset: .5}, {transform: 'scale(1)'}], {duration: PULSO, easing: SUAVE});
+    // o zoom sai do fim da propria luz (nao de um timer), para comecar exatamente quando ela chega
+    luz.el.animate([{transform: naLinha(luz.nucleo), opacity: 0}, {opacity: 1, offset: .15}, {transform: naLinha(luz.atomo), opacity: 1}], viagem).onfinish = function(){
+      pulsoDesde = -1e9;
+      var ramifica = !!porId[atomo.dataset.item].filhos;
+      if (!ramifica) zoom(luz.el, true);
+      // parada no centro (celula ja cheia): a luz abre enquanto a camera entra nela
+      luz.brilho.animate([{transform: 'scale(1)', opacity: 1}, {transform: 'scale(4)', opacity: 0}], {duration: 900, easing: 'ease-out', fill: 'forwards'})
+        .onfinish = function(){ luz.el.remove(); };
+      if (ramifica) ramificar(atomo); else abrir(atomo.dataset.item);
+    };
+  }
+
+  // volta ao inicio: a celula acesa segura a luz, a luz parte (a celula fica cinza), o fio acende e ela corre ate o nucleo;
+  // a camera afasta com eixo na luz
+  function volta(atomo){
+    if (lite) return;
+    var luz = luzNoFio(atomo), x = naLinha(luz.atomo);
+    luz.el.classList.add('forte');
+    luz.el.style.transform = x; // posiciona antes do zoom medir o eixo
+    zoom(luz.el, false, true);
+    // o brilho se recolhe para a luz no ritmo dela (mesmos quadros e curva): o lado oposto ao fio apaga primeiro
+    var brilho = brilhoNaLuz(atomo, luz);
+    acesa = [atomo.animate([brilho(0), Object.assign({offset: SEGURA, easing: CURVA_VOLTA}, brilho(0)), brilho(luz.atomo)],
+      {duration: VOLTA, fill: 'both'})];
+    luz.el.animate([{transform: x}, {transform: x, offset: SEGURA, easing: CURVA_VOLTA}, {transform: naLinha(0)}], VOLTA).onfinish = function(){
+      luz.el.remove(); // termina embaixo do nucleo, que recebe a luz devagar
+      if (!atomo.classList.contains('filho')) brilhoNucleo(.35, 1800);
+    };
+    // pulsa parada na celula, estica no meio do fio e chega redonda ao nucleo
+    luz.brilho.animate([{transform: 'scale(1)'}, {transform: 'scale(1.35)', offset: SEGURA / 2}, {transform: 'scale(1)', offset: SEGURA},
+      {transform: ESTICA, offset: SEGURA + (1 - SEGURA) / 2}, {transform: 'scale(1)'}].map(function(q){ q.easing = 'ease-in-out'; return q; }), VOLTA);
+    var normal = {fill: '#3A6FFF', fillOpacity: .7}, claro = {fill: '#E8EFFF', fillOpacity: 1};
+    atomo.closest('.braco').querySelector('.fio path').animate([normal, Object.assign({offset: SEGURA}, normal), Object.assign({offset: SEGURA + .08}, claro),
+      Object.assign({offset: .92}, claro), normal], VOLTA);
+  }
+
+  // toque numa area: os processos dela brotam do atomo em leque para fora, cada um no seu fio; a area fica acesa
+  // e em foco, as outras apagam e o hub desliza o necessario para o leque caber nele. Novo toque nela recolhe.
+  var RF = 20, DF = 12.5; // distancia do filho ao centro da area e diametro dele (vmin)
+  var ramo = null, acesaRamo = [];
+  function ramificar(atomo){
+    var braco = atomo.closest('.braco'), filhos = porId[atomo.dataset.item].filhos, n = filhos.length, rad = Math.PI / 180;
+    var a = parseFloat(braco.style.getPropertyValue('--a')), l = parseFloat(braco.style.getPropertyValue('--l'));
+    var passo = 2 * Math.asin((DF / 2 + .75) / RF) / rad; // vizinhos a 1.5vmin um do outro
+    var cx = l * Math.cos(a * rad), cy = l * Math.sin(a * rad), xs = [cx - RA, cx + RA], ys = [cy - RA, cy + RA];
+    var ramos = document.createElement('div');
+    ramos.className = 'ramos';
+    ramos.innerHTML = filhos.map(function(id, j){
+      var t = a + (j - (n - 1) / 2) * passo;
+      xs.push(cx + RF * Math.cos(t * rad) - DF / 2, cx + RF * Math.cos(t * rad) + DF / 2);
+      ys.push(cy + RF * Math.sin(t * rad) - DF / 2, cy + RF * Math.sin(t * rad) + DF / 2);
+      return '<div class="braco" style="--a:' + t.toFixed(1) + 'deg;--ra:' + (-t).toFixed(1) + 'deg;--l:' + RF + 'vmin;--d:' + DF + 'vmin;' +
+        '--r0:' + (RA - OV) + 'vmin;--v:' + (RF - DF / 2 + OV - (RA - OV)) + 'vmin;--k1:1;--k2:1;--k3:1;--dl:-' + (j * 1.3) + 's">' +
+        '<svg class="fio" viewBox="0 -10 100 20" preserveAspectRatio="none"><path/></svg>' +
+        '<div class="no"><button class="atomo vidro filho" data-item="' + id + '">' +
+        '<svg class="ico" viewBox="0 0 24 24">' + porId[id].icone + '</svg><b>' + porId[id].nome + '</b></button></div></div>';
+    }).join('');
+    atomo.parentNode.insertBefore(ramos, atomo); // embaixo do atomo da area
+    if (!lite) [].forEach.call(ramos.children, function(b, j){
+      if (suave) return b.animate([{opacity: 0}, {opacity: 1}], {duration: 500, delay: j * 80, fill: 'backwards'}); // aparecem sem voar
+      var o = {duration: 750, delay: 100 + j * 80, easing: 'cubic-bezier(.3,1.4,.5,1)', fill: 'backwards'}, r = 'rotate(' + b.style.getPropertyValue('--ra') + ')';
+      b.querySelector('.fio').animate([{transform: 'scaleX(0)'}, {transform: 'scaleX(1)'}], o);
+      b.querySelector('.no').animate([{transform: 'translateX(-' + RF + 'vmin) ' + r + ' scale(.2)', opacity: 0}, {transform: 'translateX(0) ' + r + ' scale(1)', opacity: 1}], o);
+    });
+    var hub = $('#hub'), vmin = Math.min(innerWidth, innerHeight) / 100;
+    var mx = hub.offsetWidth / vmin / 2 - 1, my = hub.offsetHeight / vmin / 2 - 1;
+    var cabe = function(v, m){ return Math.max(0, -m - Math.min.apply(null, v)) + Math.min(0, m - Math.max.apply(null, v)); };
+    moverHub('translate(' + cabe(xs, mx).toFixed(1) + 'vmin,' + cabe(ys, my).toFixed(1) + 'vmin)');
+    hub.classList.add('aberta');
+    $('#home main').classList.add('com-ramo');
+    braco.classList.add('foco');
+    acesaRamo = acesa; acesa = []; // a area segue acesa enquanto aberta, mesmo com a volta de um processo
+    if (lite) atomo.classList.add('acesa');
+    ramo = {braco: braco, ramos: ramos, atomo: atomo};
+  }
+  // WAAPI e nao style.transform: a entrada `sobe` do main (fill both) anima o transform do hub e venceria o estilo
+  var pan = null;
+  function moverHub(t){
+    var hub = $('#hub'), de = getComputedStyle(hub).transform;
+    if (pan) { pan.cancel(); pan = null; }
+    var fixo = lite || suave; // nesses modos a entrada nao anima transform, entao o estilo vale e o hub nao desliza
+    hub.style.transform = fixo ? t : '';
+    if (fixo) return {};
+    return pan = hub.animate([{transform: de}, {transform: t}], {duration: 1000, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards'});
+  }
+  function recolher(){
+    if (!ramo) return;
+    var r = ramo, hub = $('#hub');
+    ramo = null;
+    acesaRamo.forEach(function(x){ x.cancel(); }); acesaRamo = [];
+    hub.classList.remove('aberta');
+    $('#home main').classList.remove('com-ramo');
+    moverHub('translate(0px,0px)').onfinish = function(){ if (pan === this) { pan.cancel(); pan = null; } };
+    r.braco.classList.remove('foco');
+    r.atomo.classList.remove('acesa');
+    if (lite) r.ramos.remove();
+    else r.ramos.animate([{opacity: 1}, {opacity: 0}], {duration: 300, fill: 'forwards'}).onfinish = function(){ r.ramos.remove(); };
+  }
+
+  // telas reais do sistema: uma de cada vez, trocam sozinhas a cada 4,5 s; toque passa para a proxima
+  var galT = null;
+  function galeria(t){
+    return '<div class="ill galeria vidro" data-galeria>' + t.map(function(x, k){
+      // tela de computador vai numa janela de navegador desenhada (barra com os 3 pontos e o endereco); celular fica solto
+      var img = '<img src="telas/' + x.src + '.jpg" alt="">';
+      return '<figure class="tela' + (x.cel ? ' cel' : x.doc ? ' doc' : '') + (k ? '' : ' on') + '">' +
+        (x.cel || x.doc ? img : '<div class="janela"><div class="jbarra"><i></i><i></i><i></i><span>prefeitura.notpaper.com.br</span></div>' + img + '</div>') +
+        '<figcaption>' + x.leg + '</figcaption></figure>';
+    }).join('') + (t.length > 1 ? '<div class="pontos">' + t.map(function(x, k){ return '<i' + (k ? '' : ' class="on"') + '></i>'; }).join('') + '</div>' : '') + '</div>';
+  }
+  function proximaTela(){
+    var g = $('#detail [data-galeria]'); if (!g) return;
+    var f = g.querySelectorAll('figure'), p = g.querySelectorAll('.pontos i'), n = f.length; if (n < 2) return;
+    var k = [].indexOf.call(f, g.querySelector('figure.on')), j = (k + 1) % n;
+    f[k].classList.remove('on'); f[j].classList.add('on');
+    if (p.length) { p[k].classList.remove('on'); p[j].classList.add('on'); }
+  }
+  // pontos do mapa: equipamentos publicos de Poa (OpenStreetMap, copia local) e demandas ficticias da demonstracao
+  var MAPA_EQ = [[-23.51716, -46.3427, "escola", "Escola Municipal de Educação Básica Vereador Cândido José Balazaima"], [-23.5415, -46.36821, "seguranca", "Polícia / guarda sem nome no cadastro"], [-23.51984, -46.35082, "esporte", "Espaço.Vip Academia Feminina"], [-23.5211, -46.32635, "esporte", "ADC IBAR"], [-23.52303, -46.36189, "saude", "Unidade Básica de Saúde Maria Eduarda Ribeiro Domingues"], [-23.5284, -46.3265, "escola", "Escola Municipal Antonio Teixeira, Vereador"], [-23.53645, -46.32163, "escola", "Escola Municipal Professora Eliana Pereira Figueira"], [-23.52399, -46.34214, "seguranca", "CSI Poá"], [-23.52808, -46.34551, "escola", "EMEB Padre Eustáquio"], [-23.52761, -46.34622, "escola", "EMEB Estância Hidromineral de Poá"], [-23.52463, -46.34272, "seguranca", "Polícia Militar"], [-23.54309, -46.36694, "seguranca", "Central Integrada de Monitoramento Ferrazense"], [-23.51816, -46.3725, "seguranca", "1º Distrito Policial"], [-23.51934, -46.34251, "praca", "Praça da Bíblia"], [-23.52026, -46.339, "praca", "Praça dos Eventos"], [-23.52441, -46.34307, "praca", "Praça Ruy Barbosa"], [-23.53248, -46.32345, "praca", "Parque Max Feffer"], [-23.51842, -46.36587, "escola", "Escola Estadual Professor Eliseu Jorge"], [-23.50896, -46.33614, "escola", "Escola Estadual Margarida de Camillis"], [-23.52535, -46.34413, "praca", "Praça dos Expedicionários"], [-23.52449, -46.34097, "praca", "Praça Rotary"], [-23.52624, -46.34421, "praca", "Praça Elias Youssef Tannous"], [-23.52509, -46.34199, "gov", "Prefeitura Municipal da Estâcia Hidromeral de Poá"], [-23.51974, -46.34087, "seguranca", "Delegacia Polícia Civil"], [-23.51711, -46.3431, "escola", "Escola Estadual Bertha Corrêa e Castro da Rocha"], [-23.53475, -46.34123, "praca", "Praça Nossa Senhora da Conceição"], [-23.54133, -46.36824, "praca", "Praça Independência"], [-23.54097, -46.36319, "praca", "Praça Gino Ciscato"], [-23.54004, -46.36486, "praca", "Praça Aparecido Vieira"], [-23.53102, -46.34688, "praca", "Praça Cecília Mello Bonini"], [-23.54364, -46.35412, "praca", "Parque dos Sagui"], [-23.53962, -46.36262, "praca", "Praça dos Esportistas"], [-23.53391, -46.35999, "praca", "Parque Nosso Recanto"], [-23.54364, -46.37019, "praca", "Praça dos Eventos"], [-23.54011, -46.35527, "praca", "Praça dos Aposentados"], [-23.54309, -46.35764, "escola", "Escola SESI-SP de Ferraz de Vasconcelos"], [-23.51947, -46.34198, "gov", "Câmara Municipal da Estância Hidromineral de Poá"], [-23.522, -46.35539, "esporte", "Ginásio Américo Franco"], [-23.52067, -46.3583, "escola", "Escola Estadual Professora Nanci Cristina do Espirito Santo"], [-23.51949, -46.34766, "escola", "Escola Estadual Professora Ivone da Silva de Oliveira"], [-23.52417, -46.34965, "escola", "Escola Estadual Professora Vera Lúcia Torres Rodrigues Affonso"], [-23.51517, -46.3617, "escola", "Complexo Educacional Poaense Professor José Antônio Bortolozzo"], [-23.50773, -46.3551, "escola", "Escola Estadual Professora Lacy Lenski Lopes"], [-23.52365, -46.34912, "saude", "Unidade Básica de Saúde Vila Júlia"], [-23.52914, -46.34754, "praca", "Praça Afonso Carlos Fernandes"], [-23.52008, -46.34148, "escola", "Escola Estadual Padre Simon Switzar"], [-23.52402, -46.34896, "praca", "Praça XV de Novembro"], [-23.52591, -46.35447, "esporte", "Campo de Futebol do Vila Júlia"], [-23.52088, -46.35047, "gov", "Secretaria da Educação"], [-23.522, -46.35547, "gov", "Secretaria de Esportes"], [-23.52397, -46.34689, "gov", "Secretaria de Segurança Urbana"], [-23.50606, -46.36633, "praca", "Praça Jane Meire dos Santos"], [-23.52556, -46.3445, "praca", "Praça do Relógio"], [-23.54799, -46.36239, "escola", "Escola Estadual Prefeito Tácito Zanchetta"], [-23.53842, -46.35845, "saude", "Hospital Regional de Ferraz de Vasconcelos Doutor Osiris Florindo Coelho"], [-23.53503, -46.322, "escola", "Centro de Atividades Max Feffer"], [-23.50185, -46.34257, "escola", "Escola Estadual Vila Ercília Algarve"], [-23.54075, -46.36878, "praca", "Praça da Bíblia"], [-23.53473, -46.34815, "escola", "Escola Estadual Professora Maria Aparecida Ferreira"], [-23.53061, -46.3439, "escola", "Escola Estadual Jornalista Paulo Eduardo Olintho Rehder"], [-23.50135, -46.36647, "praca", "Praça Josefa Maria da Silva"], [-23.54081, -46.36198, "escola", "Instituto Educacional Andrade"], [-23.50692, -46.36637, "praca", "Praça da Esquina"], [-23.55032, -46.31624, "praca", "Largo da Feira"], [-23.53965, -46.35757, "escola", "Escola Municipal de Ensino Fundamental Antônio Bernardo Corrêa"], [-23.50245, -46.35233, "escola", "Escola Estadual Vila Ursulina"], [-23.51535, -46.34717, "saude", "Hospital Municipal Doutor Guido Guida"], [-23.51949, -46.34157, "esporte", "Cancha de Bocha Mario Rossi"], [-23.51988, -46.32567, "esporte", "Ginásio / centro esportivo sem nome no cadastro"], [-23.51872, -46.33349, "escola", "Escola Municipal de Educação Básica Professora Carolina Ribeiro"], [-23.5328, -46.32034, "esporte", "Campo do Guarani"], [-23.53184, -46.32359, "seguranca", "Polícia / guarda sem nome no cadastro"], [-23.54469, -46.37053, "escola", "Instituto Educacional Luterano"], [-23.54483, -46.37072, "esporte", "Ginásio / centro esportivo sem nome no cadastro"], [-23.52198, -46.37288, "escola", "Escola Municipal Municipal de Educação Fundamental e Infantil Sylvia da Silveira de Martini"], [-23.51242, -46.35703, "escola", "Centro Educacional Poaense"], [-23.52082, -46.35952, "escola", "Escola Municipal de Educação Básica Manoel Petronílio dos Santos"], [-23.52588, -46.34491, "praca", "Praça João Felipe Júnior"], [-23.53502, -46.33887, "escola", "Escola Municipal de Educação Básica Ana Maria Guerra Guida"], [-23.54974, -46.35345, "escola", "Escola Estadual Américo Franco"], [-23.52414, -46.34018, "escola", "Escola Estadual Batuíra"], [-23.53153, -46.33739, "escola", "Escola Estadual Professora Benedita Garcia da Cruz"], [-23.54085, -46.34458, "escola", "Escola Estadual Professor Elias Zugaib"], [-23.53621, -46.35251, "escola", "Escola Estadual Padre Eustáquio"], [-23.51622, -46.33694, "escola", "Escola Estadual Professora Silvia Gama Balaben"], [-23.54693, -46.34566, "esporte", "Clube de Campo Associação Atlética Poaense"], [-23.50477, -46.31701, "escola", "Escola Estadual Professor Antônio Brasílio Menezes da Fonseca"], [-23.52976, -46.32579, "seguranca", "CPM CPA/M12 32º BPM/M"], [-23.53601, -46.32656, "escola", "Instituto Federal de Educação Ciência e Tecnologia de São Paulo - IFSP Campus Suzano"], [-23.53798, -46.34543, "gov", "Centro de Reservação de Água Tratada Poá"], [-23.5377, -46.36576, "praca", "Praça Ana Leite Rosa"], [-23.52231, -46.36249, "escola", "Escola Municipal de Educação Infantil Professor Edi Greenfield"], [-23.54703, -46.37204, "gov", "Prefeitura Municipal de Ferraz de Vasconcelos"], [-23.54094, -46.36473, "esporte", "Ginásio / centro esportivo sem nome no cadastro"], [-23.54447, -46.37007, "seguranca", "Bombeiros sem nome no cadastro"], [-23.54105, -46.36587, "gov", "Órgão público sem nome no cadastro"], [-23.54485, -46.36933, "gov", "Câmara Municipal de Ferraz de Vasconcelos"], [-23.54093, -46.36797, "saude", "Clinica Santo Antonio"], [-23.54135, -46.36773, "praca", "Praça em Homenagem a Ferraz de Vasconcelos"], [-23.51303, -46.34301, "praca", "Praça da Juventudo"], [-23.52919, -46.36326, "escola", "Escola Municipal de Ensino Fundamental Halim Abissamra"], [-23.53857, -46.3634, "saude", "Clinica de Todos"], [-23.53814, -46.3719, "escola", "Escola Estadual Professor Olzanetti Gomes"], [-23.501, -46.35101, "praca", "Praça da Jundia"], [-23.52851, -46.35301, "escola", "Escola sem nome no cadastro"], [-23.51964, -46.34023, "praca", "Obelisco"], [-23.50444, -46.3578, "escola", "Escola Técnica Itaquaquecetuna"], [-23.51805, -46.35955, "escola", "Escola Municipal de Educação Básica Manoel da Silva Oliveira"], [-23.51746, -46.36004, "social", "Centro Dia do Idoso Tuffy José"], [-23.50123, -46.37108, "escola", "Escola Estadual Roger Jules de Carvalho Mange"], [-23.52056, -46.33709, "esporte", "Parque da Juventude"], [-23.50028, -46.32051, "escola", "Escola Municipal Victor Salviano"], [-23.50114, -46.32015, "escola", "Escola Municipal Avelino de Lima Franco"], [-23.54838, -46.33364, "praca", "Praça Wanda Benvenuti Ubriaco"], [-23.54724, -46.3324, "escola", "Escola Municipal José Braz Neto"], [-23.54733, -46.3329, "escola", "Escola Municipal Quaresmeira"], [-23.52937, -46.32446, "escola", "Escola Municipal Caic de Suzano"], [-23.54548, -46.33194, "saude", "Unidade de Saúde da Família Onésia Benedita Miguel"], [-23.53948, -46.32423, "saude", "Hospital Regional de Suzano"], [-23.53028, -46.36633, "escola", "Colégio Eduki"], [-23.5154, -46.37149, "saude", "Unidade Básica de Saúde Antônio Nhan"], [-23.51623, -46.37101, "escola", "Escola sem nome no cadastro"], [-23.54501, -46.36853, "escola", "Escola sem nome no cadastro"], [-23.50431, -46.36722, "saude", "Unidade Básica de Saúde Cidade Kemel"], [-23.54957, -46.35384, "escola", "Escola Municipal de Educação Básica Benedito Rufino Lopes"], [-23.55166, -46.3447, "praca", "Bosque Jardim Nova Poá"], [-23.542, -46.3174, "esporte", "Soocer Centro de Formação de Atletas"], [-23.54231, -46.32004, "gov", "Poupatempo Suzano"], [-23.54504, -46.3699, "escola", "Escola de Educação Infantil Planeta Criança"], [-23.53047, -46.36764, "escola", "Escola Estadual Professor Landia dos Santos Batista"], [-23.53079, -46.36889, "escola", "ETEC/FATEC Ferraz de Vasconcelos"], [-23.55028, -46.31862, "praca", "Local de intervenção"]];
+  var MAPA_DM = [[-23.49929, -46.37132, "Entulho na calçada", "atrasado", "2026.12.1077"], [-23.51576, -46.3569, "Poda de árvore", "encerrado", "2026.12.1490"], [-23.54197, -46.3709, "Entulho na calçada", "prazo", "2026.12.1175"], [-23.54086, -46.35509, "Iluminação apagada", "prazo", "2026.12.1189"], [-23.52102, -46.34405, "Calçada danificada", "prazo", "2026.12.1217"], [-23.51513, -46.37206, "Calçada danificada", "encerrado", "2026.12.1441"], [-23.53305, -46.34617, "Poda de árvore", "prazo", "2026.12.1203"], [-23.54387, -46.36439, "Calçada danificada", "atrasado", "2026.12.1063"], [-23.52387, -46.34379, "Poda de árvore", "atrasado", "2026.12.1035"], [-23.52683, -46.34166, "Iluminação apagada", "prazo", "2026.12.1182"], [-23.52154, -46.34409, "Entulho na calçada", "encerrado", "2026.12.1483"], [-23.52051, -46.36167, "Entulho na calçada", "encerrado", "2026.12.1497"], [-23.53987, -46.36027, "Calçada danificada", "encerrado", "2026.12.1469"], [-23.54871, -46.35, "Entulho na calçada", "prazo", "2026.12.1147"], [-23.51506, -46.36376, "Calçada danificada", "prazo", "2026.12.1308"], [-23.51972, -46.35749, "Iluminação apagada", "encerrado", "2026.12.1462"], [-23.54699, -46.36809, "Vazamento de água pluvial", "encerrado", "2026.12.1448"], [-23.5173, -46.34163, "Vazamento de água pluvial", "encerrado", "2026.12.1392"], [-23.52358, -46.3431, "Calçada danificada", "atrasado", "2026.12.1070"], [-23.53106, -46.34885, "Iluminação apagada", "prazo", "2026.12.1168"], [-23.5412, -46.37493, "Poda de árvore", "prazo", "2026.12.1252"], [-23.53638, -46.3235, "Iluminação apagada", "prazo", "2026.12.1371"], [-23.50985, -46.36777, "Entulho na calçada", "atrasado", "2026.12.1091"], [-23.52813, -46.36881, "Calçada danificada", "encerrado", "2026.12.1434"], [-23.52815, -46.32727, "Buraco na rua", "atrasado", "2026.12.1098"], [-23.54052, -46.36683, "Iluminação apagada", "prazo", "2026.12.1336"], [-23.5495, -46.37174, "Buraco na rua", "prazo", "2026.12.1315"], [-23.5268, -46.34846, "Poda de árvore", "atrasado", "2026.12.1056"], [-23.51964, -46.33991, "Vazamento de água pluvial", "prazo", "2026.12.1238"], [-23.51764, -46.35885, "Vazamento de água pluvial", "atrasado", "2026.12.1112"], [-23.53789, -46.35308, "Poda de árvore", "encerrado", "2026.12.1476"], [-23.52196, -46.34233, "Poda de árvore", "prazo", "2026.12.1364"], [-23.50621, -46.36858, "Vazamento de água pluvial", "encerrado", "2026.12.1406"], [-23.5035, -46.32127, "Buraco na rua", "prazo", "2026.12.1259"], [-23.53042, -46.36765, "Poda de árvore", "prazo", "2026.12.1294"], [-23.5239, -46.34687, "Entulho na calçada", "encerrado", "2026.12.1399"], [-23.50594, -46.36734, "Buraco na rua", "prazo", "2026.12.1357"], [-23.54731, -46.37106, "Iluminação apagada", "prazo", "2026.12.1280"], [-23.54483, -46.37068, "Buraco na rua", "prazo", "2026.12.1266"], [-23.51522, -46.34431, "Iluminação apagada", "prazo", "2026.12.1329"], [-23.54014, -46.36774, "Poda de árvore", "prazo", "2026.12.1273"], [-23.51485, -46.37406, "Vazamento de água pluvial", "prazo", "2026.12.1140"], [-23.51747, -46.35698, "Vazamento de água pluvial", "prazo", "2026.12.1322"], [-23.52055, -46.35958, "Poda de árvore", "atrasado", "2026.12.1028"], [-23.50671, -46.33898, "Calçada danificada", "atrasado", "2026.12.1007"], [-23.54388, -46.36751, "Entulho na calçada", "encerrado", "2026.12.1378"], [-23.50103, -46.35652, "Entulho na calçada", "prazo", "2026.12.1196"], [-23.5437, -46.37134, "Poda de árvore", "prazo", "2026.12.1224"], [-23.52511, -46.34701, "Calçada danificada", "encerrado", "2026.12.1385"], [-23.51739, -46.341, "Buraco na rua", "atrasado", "2026.12.1014"], [-23.5235, -46.34362, "Iluminação apagada", "atrasado", "2026.12.1119"], [-23.54843, -46.36998, "Vazamento de água pluvial", "atrasado", "2026.12.1084"], [-23.54114, -46.3652, "Entulho na calçada", "encerrado", "2026.12.1455"], [-23.50085, -46.32233, "Calçada danificada", "atrasado", "2026.12.1021"], [-23.54982, -46.34254, "Vazamento de água pluvial", "encerrado", "2026.12.1413"], [-23.54269, -46.36951, "Entulho na calçada", "atrasado", "2026.12.1042"], [-23.53996, -46.36676, "Poda de árvore", "prazo", "2026.12.1343"], [-23.53858, -46.3603, "Poda de árvore", "prazo", "2026.12.1350"], [-23.53403, -46.34158, "Poda de árvore", "prazo", "2026.12.1210"], [-23.5299, -46.364, "Entulho na calçada", "prazo", "2026.12.1245"], [-23.52648, -46.35226, "Poda de árvore", "encerrado", "2026.12.1427"], [-23.54713, -46.31754, "Vazamento de água pluvial", "prazo", "2026.12.1231"], [-23.53958, -46.36656, "Entulho na calçada", "prazo", "2026.12.1301"], [-23.54112, -46.36742, "Entulho na calçada", "prazo", "2026.12.1287"], [-23.51919, -46.34148, "Calçada danificada", "atrasado", "2026.12.1049"], [-23.54356, -46.35647, "Iluminação apagada", "atrasado", "2026.12.1105"], [-23.53883, -46.3617, "Buraco na rua", "encerrado", "2026.12.1420"], [-23.52839, -46.32513, "Calçada danificada", "prazo", "2026.12.1126"], [-23.54317, -46.36782, "Iluminação apagada", "prazo", "2026.12.1154"], [-23.53239, -46.3273, "Iluminação apagada", "prazo", "2026.12.1133"], [-23.53771, -46.34532, "Buraco na rua", "atrasado", "2026.12.1000"], [-23.52532, -46.32751, "Calçada danificada", "prazo", "2026.12.1161"]];
+  var COR = {atrasado: '#E5484D', prazo: '#3A6FFF', encerrado: '#8B8D98'}, ROT = {atrasado: 'Atrasado', prazo: 'No prazo', encerrado: 'Encerrado'};
+  var mapa = null;
+  function montarMapa(caixa){
+    var leg = caixa.parentNode.querySelector('.mapa-leg'), sinal = caixa.parentNode.querySelector('.mapa-sinal');
+    var conta = {atrasado: 0, prazo: 0, encerrado: 0}; MAPA_DM.forEach(function(d){ conta[d[3]]++; });
+    leg.innerHTML = '<div><i style="background:' + COR.atrasado + '"></i>Atrasado ' + conta.atrasado + '</div><div><i style="background:' + COR.prazo + '"></i>No prazo ' + conta.prazo +
+      '</div><div><i style="background:' + COR.encerrado + '"></i>Encerrado ' + conta.encerrado + '</div><div><i class="eq"></i>Equipamento público</div>';
+    if (!window.L) { sinal.textContent = 'Mapa indisponível'; return; }
+    caixa.style.cssText = 'position:absolute;top:0;right:0;bottom:0;left:0';
+    mapa = L.map(caixa, {zoomControl: false, attributionControl: true, scrollWheelZoom: false, zoomAnimation: !lite, fadeAnimation: !lite, markerZoomAnimation: !lite});
+    mapa.attributionControl.setPrefix(false);
+    L.control.zoom({position: 'bottomright'}).addTo(mapa);
+    var vmin = Math.min(innerWidth, innerHeight) / 100, pts = [];
+    MAPA_EQ.forEach(function(e){ pts.push([e[0], e[1]]);
+      L.circleMarker([e[0], e[1]], {radius: .6 * vmin, color: '#5FD0C4', weight: 2, fillOpacity: 0}).bindPopup('<b>' + e[3] + '</b>Equipamento público').addTo(mapa); });
+    MAPA_DM.forEach(function(d){
+      L.circleMarker([d[0], d[1]], {radius: .9 * vmin, color: '#0A0A0A', weight: 1, fillColor: COR[d[3]], fillOpacity: .95})
+        .bindPopup('<b>' + d[2] + '</b>Protocolo ' + d[4] + '<br>' + ROT[d[3]]).addTo(mapa); });
+    mapa.fitBounds(pts, {paddingTopLeft: [2 * vmin, 5 * vmin], paddingBottomRight: [2 * vmin, 13 * vmin]}); // legenda embaixo
+    // fundo real so com internet: se os quadros carregam, mostra a fonte; se falham, fica a grade local e os pontos
+    var ok = false, erros = 0;
+    var fundo = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 18, attribution: '© OpenStreetMap'});
+    fundo.on('tileload', function(){ if (!ok) { ok = true; sinal.textContent = 'Poá (SP) · demandas fictícias'; } });
+    fundo.on('tileerror', function(){ if (!ok && ++erros > 2) sinal.textContent = 'Sem internet: só os pontos'; });
+    if (navigator.onLine === false) sinal.textContent = 'Sem internet: só os pontos'; else fundo.addTo(mapa);
+    setTimeout(function(){ if (mapa) mapa.invalidateSize(); }, 450);
+    setTimeout(function(){ if (!ok && sinal.textContent === 'Carregando…') sinal.textContent = 'Sem internet: só os pontos'; }, 6000);
+  }
+  // videos: comeca sem som (o navegador so deixa tocar sozinho assim); os controles deixam ligar o som
+  function videos(v){
+    return '<div class="ill videos vidro" data-videos><video playsinline muted autoplay controls controlslist="nodownload" preload="auto" poster="videos/' + v[0].src + '.jpg" src="videos/' + v[0].src + '.mp4"></video>' +
+      '<p class="vleg"><b>' + v[0].tit + '</b>' + v[0].leg + '</p>' +
+      (v.length > 1 ? '<div class="vlista">' + v.map(function(x, k){
+        return '<button class="vbtn' + (k ? '' : ' on') + '" data-video="' + k + '"><img src="videos/' + x.src + '.jpg" alt=""><i>' + (k + 1) + '</i><span>' + x.tit + '</span></button>';
+      }).join('') + '</div>' : '') + '</div>';
+  }
+  function tocarVideo(k){
+    var box = $('#detail [data-videos]'); if (!box || !aberto || !aberto.videos) return;
+    var v = aberto.videos, n = (k + v.length) % v.length, el = box.querySelector('video');
+    el.poster = 'videos/' + v[n].src + '.jpg'; el.src = 'videos/' + v[n].src + '.mp4';
+    var p = el.play(); if (p && p.catch) p.catch(function(){});
+    box.querySelector('.vleg').innerHTML = '<b>' + v[n].tit + '</b>' + v[n].leg;
+    [].forEach.call(box.querySelectorAll('.vbtn'), function(b, j){ b.classList.toggle('on', j === n); });
+    box.dataset.atual = n;
+  }
+
+  function abrir(id){
+    if (mapa) { mapa.remove(); mapa = null; }
+    clearInterval(galT); galT = setInterval(function(){ if (telaAtual === 'detail') proximaTela(); }, 4500);
+    aberto = porId[id];
+    var main = $('#detail main');
+    main.innerHTML =
+      '<div class="txt"><div class="eyebrow">' + aberto.area + '</div>' +
+      '<h1 class="name' + (aberto.nome.length > 13 ? ' longo' : '') + '">' + aberto.nome + '</h1><p class="claim">' + aberto.frase + '</p></div>' +
+      (aberto.videos ? videos(aberto.videos) : aberto.mapa ? '<div class="ill mapa vidro"><div class="mapa-box"></div><div class="mapa-leg"></div><div class="mapa-sinal">Carregando…</div></div>' : aberto.telas ? galeria(aberto.telas) : '<div class="ill ill-ico vidro"><svg class="ico" viewBox="0 0 24 24">' + aberto.icone + '</svg></div>') +
+      (aberto.filhos ? '<div class="chips"><span>Processos</span>' + aberto.filhos.map(function(r){
+        return '<button class="chip" data-item="' + r + '">' + porId[r].nome + SETA + '</button>';
+      }).join('') + '</div>' : '') +
+      '<ul class="itens"><li>' + aberto.itens.join('</li><li>') + '</li></ul>' +
+      (aberto.argumento ? '<p class="arg vidro"><i>Por que importa</i>' + aberto.argumento + '</p>' : '');
+    go('detail');
+    if (aberto.mapa) montarMapa(main.querySelector('.mapa-box'));
+    var vid = main.querySelector('[data-videos] video');
+    if (vid) {
+      // video tocando conta como uso: o totem nao volta para a vitrine no meio dele; ao terminar, vai para o proximo
+      vid.addEventListener('timeupdate', function(){ if (!vid.paused) acordou(); });
+      vid.addEventListener('ended', function(){ var b = vid.closest('[data-videos]'); tocarVideo(+(b.dataset.atual || 0) + 1); });
+    }
+  }
+
+  function passo(d){
+    var lista = aberto.pai ? porId[aberto.pai].filhos.map(function(f){ return porId[f]; }) : aberto.extra ? EXTRAS : AREAS; // setas andam entre irmaos
+    abrir(lista[(lista.indexOf(aberto) + d + lista.length) % lista.length].id);
+  }
+
+  // tela nao apaga enquanto a pagina estiver aberta (no APK isso vira FLAG_KEEP_SCREEN_ON)
+  function manterAcesa(){ if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(function(){}); }
+  document.addEventListener('visibilitychange', function(){ if (!document.hidden) manterAcesa(); });
+  manterAcesa();
+
+  document.addEventListener('click', function(e){
+    var b = e.target.closest('[data-go],[data-item],[data-passo],[data-lite],[data-galeria],[data-video]');
+    // enquanto a luz corre no fio, outro toque nao atropela a navegacao; a trava vence sozinha em 2x PULSO,
+    // para o totem nunca ficar sem responder se o fim da animacao nao chegar
+    if (performance.now() - pulsoDesde < PULSO * 2) return;
+    if (!b) { if (telaAtual === 'home') recolher(); return; }
+    if (b.hasAttribute('data-lite')) {
+      recolher(); apagar(); if (camera) camera.cancel();
+      ligarLite(!lite);
+      try { localStorage.setItem(LITE, lite ? '1' : '0'); } catch (err) {}
+      return;
+    } // toque fora (ou no nucleo) recolhe a area aberta
+    // no tablet, o primeiro toque na vitrine coloca em tela cheia (precisa de gesto do usuario)
+    if (telaAtual === 'attract' && matchMedia('(pointer: coarse)').matches && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+      var cheia = document.documentElement.requestFullscreen(); // navegador antigo devolve undefined, nao uma promise
+      if (cheia && cheia.catch) cheia.catch(function(){});
+      manterAcesa();
+    }
+    if (b.dataset.item && telaAtual === 'home' && b.classList.contains('atomo')) {
+      var foco = ramo && ramo.braco;
+      if (foco === b.closest('.braco')) { zoom(b, true); abrir(b.dataset.item); } // segundo toque na area aberta: tela da area
+      else { if (foco && !foco.contains(b)) recolher(); energia(b); }
+    }
+    else if (b.dataset.item) { if (telaAtual === 'home') zoom(b, true); abrir(b.dataset.item); }
+    else if (b.hasAttribute('data-video')) tocarVideo(+b.dataset.video);
+    else if (b.hasAttribute('data-galeria') && e.target.tagName === 'IMG') { clearInterval(galT); abrirZoom(); }
+    else if (b.hasAttribute('data-galeria')) { proximaTela(); clearInterval(galT); galT = setInterval(function(){ if (telaAtual === 'detail') proximaTela(); }, 6000); }
+    else if (b.dataset.passo) passo(+b.dataset.passo);
+    else go(b.dataset.go);
+  });
+  document.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+
+  var idleT = null;
+  function acordou(){
+    clearTimeout(idleT);
+    idleT = setTimeout(function(){ if (telaAtual !== 'attract') go('attract'); }, IDLE_MS);
+  }
+  ['pointerdown', 'keydown'].forEach(function(ev){ document.addEventListener(ev, acordou, {passive:true}); });
+
+  // ---- zoom das telas ----
+  var zoomEl = document.createElement('div');
+  zoomEl.id = 'zoom';
+  zoomEl.innerHTML = '<div class="zdica">Toque para ampliar · arraste para mover · pinça com dois dedos</div><div class="zcaixa"><img alt=""></div><div class="zleg"></div>' +
+    '<button class="zant" aria-label="Anterior">&#8249;</button><button class="zprox" aria-label="Próxima">&#8250;</button><button class="zfechar" aria-label="Fechar">&#215;</button>';
+  document.body.appendChild(zoomEl);
+  var zImg = zoomEl.querySelector('img'), zLeg = zoomEl.querySelector('.zleg'), zCaixa = zoomEl.querySelector('.zcaixa');
+  var zS = 1, zX = 0, zY = 0, zPtr = {}, zIni = null, zMoveu = false;
+  function zAplicar(){
+    zoomEl.classList.toggle('ampliado', zS > 1.01);
+    zImg.style.transform = 'translate(' + zX + 'px,' + zY + 'px) scale(' + zS + ')';
+  }
+  function zLimitar(){
+    var w = zImg.offsetWidth, h = zImg.offsetHeight, mx = Math.max(0, (w * zS - zCaixa.clientWidth) / 2), my = Math.max(0, (h * zS - zCaixa.clientHeight) / 2);
+    if (zS <= 1) { zX = zY = 0; return; }
+    mx = Math.max(mx, w * (zS - 1) / 2); my = Math.max(my, h * (zS - 1) / 2);
+    zX = Math.max(-mx, Math.min(mx, zX)); zY = Math.max(-my, Math.min(my, zY));
+  }
+  function zMostrar(){
+    var g = $('#detail [data-galeria]'); if (!g) return;
+    var f = g.querySelector('figure.on'); if (!f) return;
+    var im = f.querySelector('img');
+    zImg.src = im.getAttribute('src'); zImg.className = f.classList.contains('cel') ? 'cel' : '';
+    zLeg.textContent = (f.querySelector('figcaption') || {}).textContent || '';
+    zoomEl.classList.toggle('um', g.querySelectorAll('figure').length < 2);
+    zS = 1; zX = zY = 0; zAplicar();
+  }
+  function abrirZoom(){ zMostrar(); zoomEl.classList.add('on'); }
+  function fecharZoom(){
+    if (!zoomEl.classList.contains('on')) return;
+    zoomEl.classList.remove('on'); zS = 1; zX = zY = 0; zAplicar();
+    clearInterval(galT); galT = setInterval(function(){ if (telaAtual === 'detail' && !zoomEl.classList.contains('on')) proximaTela(); }, 6000);
+  }
+  function zTrocar(d){
+    var g = $('#detail [data-galeria]'); if (!g) return;
+    var f = g.querySelectorAll('figure'), n = f.length, k = [].indexOf.call(f, g.querySelector('figure.on'));
+    for (var i = 0; i < (d > 0 ? 1 : n - 1); i++) proximaTela();
+    zMostrar();
+  }
+  zoomEl.addEventListener('click', function(e){
+    e.stopPropagation();
+    if (e.target.closest('.zfechar')) fecharZoom();
+    else if (e.target.closest('.zant')) zTrocar(-1);
+    else if (e.target.closest('.zprox')) zTrocar(1);
+  });
+  function zNaImagem(e){ var r = zImg.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; }
+  zoomEl.addEventListener('pointerdown', function(e){
+    if (e.target.closest('button')) return;
+    if (e.isPrimary) zPtr = {}; // primeiro dedo: descarta qualquer toque que ficou preso
+    zPtr[e.pointerId] = {x: e.clientX, y: e.clientY};
+    var ids = Object.keys(zPtr);
+    zMoveu = false;
+    if (ids.length === 1) zIni = {x: e.clientX, y: e.clientY, zx: zX, zy: zY, t: performance.now()};
+    else if (ids.length === 2) { var a = zPtr[ids[0]], b = zPtr[ids[1]]; zIni = {d: Math.hypot(a.x - b.x, a.y - b.y), s: zS, zx: zX, zy: zY}; }
+    zoomEl.classList.add('arrastando');
+    try { zoomEl.setPointerCapture(e.pointerId); } catch (err) {}
+  });
+  zoomEl.addEventListener('pointermove', function(e){
+    if (!zPtr[e.pointerId] || !zIni) return;
+    zPtr[e.pointerId] = {x: e.clientX, y: e.clientY};
+    var ids = Object.keys(zPtr);
+    if (ids.length >= 2 && zIni.d) {
+      var a = zPtr[ids[0]], b = zPtr[ids[1]];
+      zS = Math.max(1, Math.min(5, zIni.s * Math.hypot(a.x - b.x, a.y - b.y) / zIni.d)); zMoveu = true;
+      zLimitar(); zAplicar();
+    } else if (ids.length === 1 && zIni.x !== undefined) {
+      var dx = e.clientX - zIni.x, dy = e.clientY - zIni.y;
+      if (Math.abs(dx) + Math.abs(dy) > 8) zMoveu = true;
+      if (zS > 1.01) { zX = zIni.zx + dx; zY = zIni.zy + dy; zLimitar(); zAplicar(); }
+    }
+  });
+  function zSoltar(e){
+    if (!zPtr[e.pointerId]) return;
+    var era1 = Object.keys(zPtr).length === 1;
+    delete zPtr[e.pointerId];
+    zoomEl.classList.remove('arrastando');
+    if (era1 && zIni && zIni.x !== undefined && !zMoveu && !zNaImagem(e) && zS <= 1.01) { fecharZoom(); } // toque no fundo escuro fecha
+    else if (era1 && zIni && zIni.x !== undefined && !zMoveu && zNaImagem(e)) {
+      // toque simples na imagem: amplia 2,5x no ponto tocado, ou volta ao tamanho inteiro
+      if (zS > 1.01) { zS = 1; zX = zY = 0; }
+      else {
+        var r = zImg.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+        zS = 2.5; zX = (cx - e.clientX) * (zS - 1); zY = (cy - e.clientY) * (zS - 1); zLimitar();
+      }
+      zAplicar();
+    }
+    if (!Object.keys(zPtr).length) zIni = null;
+    else { var id = Object.keys(zPtr)[0]; zIni = {x: zPtr[id].x, y: zPtr[id].y, zx: zX, zy: zY}; }
+  }
+  zoomEl.addEventListener('pointerup', zSoltar);
+  zoomEl.addEventListener('pointercancel', zSoltar);
+  zoomEl.addEventListener('wheel', function(e){ e.preventDefault(); zS = Math.max(1, Math.min(5, zS * (e.deltaY < 0 ? 1.15 : 1 / 1.15))); zLimitar(); zAplicar(); }, {passive: false});
+  document.addEventListener('keydown', function(e){
+    if (!zoomEl.classList.contains('on')) return;
+    if (e.key === 'Escape') fecharZoom(); else if (e.key === 'ArrowRight') zTrocar(1); else if (e.key === 'ArrowLeft') zTrocar(-1);
+  });
+  // ao sair do item (ou o totem voltar sozinho a vitrine), o zoom fecha
+  var goOriginal = go;
+  go = function(nome){ fecharZoom(); if (nome !== 'detail') clearInterval(galT); return goOriginal(nome); };
+
+  go('attract');
+  // atalho de teste pelo endereco (nao aparece no totem): index.html#slide=6 abre a vitrine nesse slide; #item=certidoes abre o item
+  var dbgS = /[#&]slide=(\d+)/.exec(location.hash), dbgI = /[#&]item=([\w-]+)/.exec(location.hash);
+  if (/[#&]lite/.test(location.hash)) ligarLite(true); // #lite: tudo no estado final, sem animacao
+  if (dbgS) show(+dbgS[1]);
+  if (dbgI && porId[dbgI[1]]) abrir(dbgI[1]);
+})();
+</script>
+</body>
+</html>
